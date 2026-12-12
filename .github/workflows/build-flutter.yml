@@ -65,8 +65,13 @@ jobs:
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
+        # [FLUTTER-PIN-v1] JANGAN pakai "stable" tanpa versi. Flutter 3.50.x
+        # mewajibkan Gradle >= 9.3.1 dan memakai API AGP baru, sehingga project
+        # dengan AGP lama gagal: "ApplicationExtension.getDefaultConfig()".
+        # Versi dipatok (default 3.41.9) dan bisa dioverride lewat
+        # Settings -> Variables -> FLUTTER_VERSION di repo GitHub.
         with:
-          channel: stable
+          flutter-version: ${{ vars.FLUTTER_VERSION || '3.41.9' }}
           cache: true
 
       # Cache Gradle (dependency AndroidX/AGP) supaya tidak diunduh ulang.
@@ -179,6 +184,13 @@ jobs:
                 flutter build apk --release --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation
               fi
             elif [ "$STATUS" -ne 0 ]; then
+              # [FLUTTER-PIN-v1] AGP project terlalu tua untuk plugin Flutter ini.
+              # Beri petunjuk jelas di log supaya tidak bingung.
+              if grep -qiE "getDefaultConfig|ApplicationDefaultConfig" "$LOG"; then
+                echo "❌ AGP project lebih tua dari yang didukung Flutter $(flutter --version | head -1)"
+                echo "   Solusi: set repository variable FLUTTER_VERSION ke versi Flutter yang lebih lama"
+                echo "   (mis. 3.24.5) di Settings -> Variables, lalu jalankan ulang."
+              fi
               exit "$STATUS"
             fi
           else
