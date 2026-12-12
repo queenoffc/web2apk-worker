@@ -156,11 +156,30 @@ jobs:
             cd "$ROOT"
             echo "🔥 Flutter project: $(pwd)"
             flutter pub get
-            # --target-platform membuang ABI x86_64 (hanya untuk emulator)
+
+            # [GRADLE-COMPAT-v1] Flutter baru (3.50.x) menolak Gradle < 9.3.1
+            # walau project masih memakai AGP lama. Coba build normal dulu;
+            # kalau error-nya khusus batas versi Gradle, ulangi dengan flag
+            # resmi Flutter (--android-skip-build-dependency-validation).
+            LOG=/tmp/flutter_build.log
+            set +e
             if [ "$BUILD_TYPE" = "debug" ]; then
-              flutter build apk --debug
+              flutter build apk --debug 2>&1 | tee "$LOG"
             else
-              flutter build apk --release --target-platform android-arm,android-arm64
+              flutter build apk --release --target-platform android-arm,android-arm64 2>&1 | tee "$LOG"
+            fi
+            STATUS=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$STATUS" -ne 0 ] && grep -qiE "lower than Flutter's minimum supported version|dependency-validation" "$LOG"; then
+              echo "↻ Gradle project lebih tua dari batas Flutter — ulangi dengan --android-skip-build-dependency-validation"
+              if [ "$BUILD_TYPE" = "debug" ]; then
+                flutter build apk --debug --android-skip-build-dependency-validation
+              else
+                flutter build apk --release --target-platform android-arm,android-arm64 --android-skip-build-dependency-validation
+              fi
+            elif [ "$STATUS" -ne 0 ]; then
+              exit "$STATUS"
             fi
           else
             echo "☕ Tidak ada pubspec.yaml — fallback ke Gradle native"
