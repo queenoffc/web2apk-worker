@@ -127,20 +127,34 @@ jobs:
       - name: Pastikan AndroidX aktif
         run: |
           set -e
-          PUB="$(find work/project -maxdepth 3 -name pubspec.yaml -print -quit || true)"
-          GRADLEW="$(find work/project -maxdepth 3 -name gradlew -type f -print -quit || true)"
-          ROOT="work/project"
-          if [ -n "$PUB" ]; then ROOT="$(dirname "$PUB")";
-          elif [ -n "$GRADLEW" ]; then ROOT="$(dirname "$GRADLEW")"; fi
-          echo "root project: $ROOT"
+          # [ANDROIDX-GUARD-v2] Tulis ke SEMUA gradle.properties project + global.
+          # Error yang dicegah:
+          #   "AndroidX must be enabled when Jetifier is enabled."
+          paksa_properti() {
+            F="$1"
+            [ -f "$F" ] || return 0
+            touch "$F"
+            sed -i -E "/^[[:space:]]*android\.useAndroidX[[:space:]]*=/d" "$F"
+            sed -i -E "/^[[:space:]]*android\.enableJetifier[[:space:]]*=/d" "$F"
+            printf "\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n" >> "$F"
+            echo "--- $F ---"
+            grep -E "android\.(useAndroidX|enableJetifier)" "$F" || true
+          }
 
-          for P in "$ROOT/android/gradle.properties" "$ROOT/gradle.properties"; do
-            [ -f "$P" ] || continue
-            grep -q "^android.useAndroidX=" "$P" || echo "android.useAndroidX=true" >> "$P"
-            grep -q "^android.enableJetifier=" "$P" || echo "android.enableJetifier=true" >> "$P"
-            echo "--- $P ---"
-            grep -E "^android.(useAndroidX|enableJetifier)=" "$P" || true
-          done
+          JUMLAH=0
+          while IFS= read -r -d '' F; do
+            paksa_properti "$F"
+            JUMLAH=$((JUMLAH + 1))
+          done < <(find work/project -maxdepth 5 -name "gradle.properties" -type f -print0 2>/dev/null)
+
+          mkdir -p "$HOME/.gradle"
+          paksa_properti "$HOME/.gradle/gradle.properties"
+
+          if [ "$JUMLAH" -eq 0 ]; then
+            echo "PERINGATAN: tidak ada gradle.properties di project; properti global tetap dipakai."
+          else
+            echo "gradle.properties diperbaiki: $JUMLAH file + global"
+          fi
       - name: Build APK
         env:
           BUILD_TYPE: ${{ fromJSON(inputs.payload).buildType }}
@@ -205,9 +219,9 @@ jobs:
             chmod +x gradlew
             echo "🚀 Native project: $(pwd)"
             if [ "$BUILD_TYPE" = "debug" ]; then
-              ./gradlew assembleDebug --no-daemon --stacktrace
+              ./gradlew assembleDebug --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true
             else
-              ./gradlew assembleRelease --no-daemon --stacktrace
+              ./gradlew assembleRelease --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true
             fi
           fi
 
