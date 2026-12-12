@@ -103,16 +103,61 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/prepare-project.js
 
+      # [ANDROIDX-GUARD-v1] Banyak base (terutama "phising"/template lama)
+      # belum punya android.useAndroidX di gradle.properties. Tanpa ini Gradle
+      # gagal: "Configuration contains AndroidX dependencies but the
+      # android.useAndroidX property is not enabled". Ditambahkan otomatis di
+      # sini supaya build tidak gagal karena satu baris properti.
+      - name: Pastikan AndroidX aktif
+        run: |
+          set -e
+          PUB="$(find work/project -maxdepth 3 -name pubspec.yaml -print -quit || true)"
+          GRADLEW="$(find work/project -maxdepth 3 -name gradlew -type f -print -quit || true)"
+          ROOT="work/project"
+          if [ -n "$PUB" ]; then ROOT="$(dirname "$PUB")";
+          elif [ -n "$GRADLEW" ]; then ROOT="$(dirname "$GRADLEW")"; fi
+          echo "root project: $ROOT"
+
+          for P in "$ROOT/android/gradle.properties" "$ROOT/gradle.properties"; do
+            [ -f "$P" ] || continue
+            grep -q "^android.useAndroidX=" "$P" || echo "android.useAndroidX=true" >> "$P"
+            grep -q "^android.enableJetifier=" "$P" || echo "android.enableJetifier=true" >> "$P"
+            echo "--- $P ---"
+            grep -E "^android.(useAndroidX|enableJetifier)=" "$P" || true
+          done
       - name: Build APK
         env:
           BUILD_TYPE: ${{ fromJSON(inputs.payload).buildType }}
         run: |
           set -e
           cd work/project
-          chmod +x gradlew
-          VARIANT="assembleRelease"
-          if [ "$BUILD_TYPE" = "debug" ]; then VARIANT="assembleDebug"; fi
-          ./gradlew "$VARIANT" --no-daemon --stacktrace --build-cache
+
+          # [BUILD-ROOT-v1] gradlew bisa berada di subfolder (project Flutter punya
+          # gradlew di android/). Cari dulu, baru build dari folder itu.
+          GRADLE="$(find . -maxdepth 3 -name gradlew -type f | head -1 || true)"
+          if [ -n "$GRADLE" ]; then
+            cd "$(dirname "$GRADLE")"
+            chmod +x gradlew
+            VARIANT="assembleRelease"
+            if [ "$BUILD_TYPE" = "debug" ]; then VARIANT="assembleDebug"; fi
+            echo "🚀 Gradle: $(pwd)"
+            ./gradlew "$VARIANT" --no-daemon --stacktrace --build-cache
+          elif [ -f pubspec.yaml ] || [ -n "$(find . -maxdepth 3 -name pubspec.yaml -print -quit)" ]; then
+            # [BUILD-ROOT-v1] ternyata project Flutter yang dikirim ke workflow android
+            CAND="$(find . -maxdepth 3 -name pubspec.yaml -print -quit)"
+            cd "$(dirname "$CAND")"
+            echo "🔥 Flutter fallback: $(pwd)"
+            flutter pub get
+            if [ "$BUILD_TYPE" = "debug" ]; then
+              flutter build apk --debug
+            else
+              flutter build apk --release --target-platform android-arm,android-arm64
+            fi
+          else
+            echo "❌ ERROR: gradlew maupun pubspec.yaml tidak ditemukan"
+            ls -la
+            exit 1
+          fi
 
       - name: Kumpulkan APK
         run: |
