@@ -139,6 +139,32 @@ jobs:
           else
             echo "gradle.properties diperbaiki: $JUMLAH file + global"
           fi
+      # [SDK-AUTO-v1] Pasang SDK platform, build-tools, dan NDK sesuai yang
+      # diminta project (compileSdk / buildToolsVersion / ndkVersion).
+      - name: Deteksi SDK & NDK project
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
+          if [ -z "$SDKMGR" ]; then echo "sdkmanager tidak ditemukan, lewati"; exit 0; fi
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          APPL="$(find work/project -maxdepth 5 \( -path "*/app/build.gradle" -o -path "*/app/build.gradle.kts" \) -type f | head -1 || true)"
+          echo "build file: ${APPL:-tidak ada}"
+          if [ -n "$APPL" ]; then
+            CS="$(grep -oE "compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+" "$APPL" | grep -oE "[0-9]+" | tail -1 || true)"
+            BT="$(grep -oE "buildToolsVersion[^0-9]*[0-9]+\.[0-9]+\.[0-9]+" "$APPL" | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)"
+            NDK="$(grep -oE "ndkVersion[^0-9]*[0-9]+\.[0-9]+\.[0-9]+" "$APPL" | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)"
+            echo "compileSdk=${CS:-?} buildTools=${BT:-?} ndk=${NDK:-?}"
+            if [ -n "$CS" ]; then
+              "$SDKMGR" "platforms;android-$CS" >/dev/null 2>&1 || echo "platform android-$CS gagal dipasang"
+              "$SDKMGR" "build-tools;$CS.0.0" >/dev/null 2>&1 || true
+            fi
+            if [ -n "$BT" ]; then "$SDKMGR" "build-tools;$BT" >/dev/null 2>&1 || echo "build-tools $BT gagal dipasang"; fi
+            if [ -n "$NDK" ]; then "$SDKMGR" "ndk;$NDK" >/dev/null 2>&1 || echo "NDK $NDK gagal dipasang"; fi
+          fi
+          echo "--- platforms ---"; ls "$SDK/platforms" 2>/dev/null || true
+          echo "--- build-tools ---"; ls "$SDK/build-tools" 2>/dev/null || true
+          echo "--- ndk ---"; ls "$SDK/ndk" 2>/dev/null || true
       - name: Build APK
         env:
           BUILD_TYPE: ${{ fromJSON(inputs.payload).buildType }}
