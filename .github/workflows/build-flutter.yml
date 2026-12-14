@@ -97,6 +97,37 @@ jobs:
       # jni requires 28.2.13676358"). Di sini NDK disamakan + ndkVersion di
       # build.gradle(.kts) ikut disetel. Ganti versinya lewat env
       # ANDROID_NDK_VERSION saat dispatch kalau perlu.
+      # [SDK-AUTO-v1] Pasang SDK platform, build-tools, dan NDK sesuai yang
+      # diminta project (compileSdk / buildToolsVersion / ndkVersion).
+      # Ini membuat worker GitHub bisa membangun base lama maupun baru.
+      - name: Deteksi SDK & NDK project
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1 || true)"
+          if [ -z "$SDKMGR" ]; then echo "sdkmanager tidak ditemukan, lewati"; exit 0; fi
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+
+          APPL="$(find work/project -maxdepth 5 \( -path "*/app/build.gradle" -o -path "*/app/build.gradle.kts" \) -type f | head -1 || true)"
+          echo "build file: ${APPL:-tidak ada}"
+
+          if [ -n "$APPL" ]; then
+            CS="$(grep -oE "compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+" "$APPL" | grep -oE "[0-9]+" | tail -1 || true)"
+            BT="$(grep -oE "buildToolsVersion[^0-9]*[0-9]+\.[0-9]+\.[0-9]+" "$APPL" | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)"
+            NDK="$(grep -oE "ndkVersion[^0-9]*[0-9]+\.[0-9]+\.[0-9]+" "$APPL" | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1 || true)"
+            echo "compileSdk=${CS:-?} buildTools=${BT:-?} ndk=${NDK:-?}"
+
+            if [ -n "$CS" ]; then
+              "$SDKMGR" "platforms;android-$CS" >/dev/null 2>&1 || echo "platform android-$CS gagal dipasang"
+              "$SDKMGR" "build-tools;$CS.0.0" >/dev/null 2>&1 || true
+            fi
+            if [ -n "$BT" ]; then "$SDKMGR" "build-tools;$BT" >/dev/null 2>&1 || echo "build-tools $BT gagal dipasang"; fi
+            if [ -n "$NDK" ]; then "$SDKMGR" "ndk;$NDK" >/dev/null 2>&1 || echo "NDK $NDK gagal dipasang"; fi
+          fi
+
+          echo "--- platforms ---"; ls "$SDK/platforms" 2>/dev/null || true
+          echo "--- build-tools ---"; ls "$SDK/build-tools" 2>/dev/null || true
+          echo "--- ndk ---"; ls "$SDK/ndk" 2>/dev/null || true
       - name: Samakan versi NDK
         working-directory: work/project
         run: |
@@ -111,8 +142,9 @@ jobs:
           for f in android/app/build.gradle android/app/build.gradle.kts; do
             [ -f "$f" ] || continue
             if grep -q 'ndkVersion' "$f"; then
-              # Pertahankan gaya file: 'ndkVersion "x"' atau 'ndkVersion = "x"'
-              sed -i -E "s/ndkVersion([[:space:]]*=?[[:space:]]*)\"[^\"]+\"/ndkVersion\\1\"$NDK\"/" "$f"
+              # [SDK-AUTO-v1] JANGAN timpa ndkVersion yang sudah ditentukan project
+              # (base lama butuh NDK 25/26). Hanya dipasang lewat langkah di atas.
+              echo "ndkVersion project dipertahankan";
             else
               sed -i "0,/android {/s//android {\n    ndkVersion \"$NDK\"/" "$f"
             fi
