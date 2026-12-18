@@ -118,6 +118,8 @@ jobs:
             F="$1"
             [ -f "$F" ] || return 0
             touch "$F"
+            # [DSH-DEXPROP-v1] opsi ini DIHAPUS di AGP 8.3+ -> build gagal
+            sed -i -E "/^[[:space:]]*android\.enableDexingArtifactTransform[[:space:]]*=/d" "$F"
             sed -i -E "/^[[:space:]]*android\.useAndroidX[[:space:]]*=/d" "$F"
             sed -i -E "/^[[:space:]]*android\.enableJetifier[[:space:]]*=/d" "$F"
             printf "\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n" >> "$F"
