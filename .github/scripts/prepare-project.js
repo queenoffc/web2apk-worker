@@ -211,6 +211,59 @@ function downloadIcon(assetUrl) {
   return iconPath;
 }
 
+
+/**
+ * [DSH-DESUGAR-v1] Error ':app:l8DexDesugarLibRelease' -> "Error: No source
+ * specified" terjadi saat desugar_jdk_libs lama dipakai AGP 8.x + JDK 17.
+ * Naikkan versi desugar_jdk_libs ke 2.1.5 di build.gradle(.kts) dan katalog.
+ */
+function fixDesugarVersions() {
+  const versi = '2.1.5';
+  const target = [
+    'android/app/build.gradle',
+    'android/app/build.gradle.kts',
+    'android/build.gradle',
+    'android/build.gradle.kts',
+    'android/gradle/libs.versions.toml'
+  ];
+  let berubah = 0;
+  for (const rel of target) {
+    const file = path.join(PROJECT_DIR, rel);
+    if (!fs.existsSync(file)) continue;
+    const asli = fs.readFileSync(file, 'utf8');
+    let isi = asli
+      .replace(/com\.android\.tools:desugar_jdk_libs:[0-9][0-9A-Za-z._-]*/g, 'com.android.tools:desugar_jdk_libs:' + versi)
+      .replace(/(desugar_jdk_libs?\s*=\s*)['"][^'"]*['"]/g, (m, p1) => p1 + '"' + versi + '"');
+    if (isi !== asli) { fs.writeFileSync(file, isi); berubah += 1; }
+  }
+  if (berubah) log('desugar_jdk_libs -> ' + versi + ' (' + berubah + ' file)');
+}
+
+/**
+ * [DSH-DEXPROP-v1] AGP 8.3+ menghapus opsi android.enableDexingArtifactTransform.
+ * Kalau masih ada di gradle.properties, build gagal:
+ *   "The option 'android.enableDexingArtifactTransform' is deprecated ... removed in 8.3"
+ */
+function fixDeprecatedGradleProps() {
+  const targets = [
+    'android/gradle.properties',
+    'android/app/gradle.properties',
+    'gradle.properties'
+  ];
+  let berubah = 0;
+  for (const rel of targets) {
+    const file = path.join(PROJECT_DIR, rel);
+    if (!fs.existsSync(file)) continue;
+    const asli = fs.readFileSync(file, 'utf8');
+    const isi = asli
+      .split(/\r?\n/)
+      .filter((b) => !/^\s*android\.enableDexingArtifactTransform\s*=/.test(b))
+      .join('\n');
+    if (isi !== asli) { fs.writeFileSync(file, isi); berubah += 1; }
+  }
+  if (berubah) log('properti deprecated android.enableDexingArtifactTransform dihapus (' + berubah + ' file)');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -241,6 +294,8 @@ function main() {
   }
 
   writeLocalProperties();
+  fixDesugarVersions();
+  fixDeprecatedGradleProps();
 
   const kind = fs.existsSync(path.join(PROJECT_DIR, 'pubspec.yaml')) ? 'flutter'
     : fs.existsSync(path.join(PROJECT_DIR, 'gradlew')) ? 'android'
