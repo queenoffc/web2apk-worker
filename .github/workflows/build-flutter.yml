@@ -189,20 +189,6 @@ jobs:
           else
             echo "gradle.properties diperbaiki: $JUMLAH file + global"
           fi
-      # [DSH-GH-MEM-v1] Daemon Gradle mati di runner 7GB (OOM/Killed):
-      # "Gradle build daemon disappeared unexpectedly". Batasi memori + worker.
-      - name: Setelan memori Gradle (runner 7GB)
-        run: |
-          set -e
-          ROOT="work/project"
-          [ -f "$ROOT/pubspec.yaml" ] || { G="$(find work/project -maxdepth 3 -name gradlew -type f -print -quit || true)"; [ -n "$G" ] && ROOT="$(dirname "$G")"; }
-          for F in "$ROOT/android/gradle.properties" "$ROOT/gradle.properties"; do
-            [ -f "$F" ] || continue
-            sed -i -E "/^[[:space:]]*org\.gradle\.(jvmargs|daemon|workers\.max|parallel|vfs\.watch|caching)[[:space:]]*=/d" "$F" || true
-            sed -i -E "/^[[:space:]]*kotlin\.compiler\.execution\.strategy[[:space:]]*=/d" "$F" || true
-            printf "\norg.gradle.daemon=false\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\norg.gradle.parallel=false\norg.gradle.vfs.watch=false\nkotlin.compiler.execution.strategy=in-process\n" >> "$F"
-            echo "--- $F ---"; grep -E "org.gradle|kotlin.compiler" "$F" || true
-          done
       - name: Build APK
         env:
           BUILD_TYPE: ${{ fromJSON(inputs.payload).buildType }}
