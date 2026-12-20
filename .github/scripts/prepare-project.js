@@ -264,6 +264,99 @@ function fixDeprecatedGradleProps() {
   if (berubah) log('properti deprecated android.enableDexingArtifactTransform dihapus (' + berubah + ' file)');
 }
 
+/**
+ * [DSH-ICON-PNG-v1] Buat PNG valid sederhana (warna solid) tanpa dependensi.
+ */
+function buatPngSolid(lebar, tinggi, r, g, b) {
+  const zlib = require('zlib');
+  const crcTabel = [];
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTabel[n] = c >>> 0;
+  }
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) c = crcTabel[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (tipe, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const tipeBuf = Buffer.from(tipe, 'ascii');
+    const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE(crc(Buffer.concat([tipeBuf, data])), 0);
+    return Buffer.concat([len, tipeBuf, data, crcBuf]);
+  };
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(lebar, 0); ihdr.writeUInt32BE(tinggi, 4);
+  ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+
+  const baris = Buffer.alloc((lebar * 3 + 1) * tinggi);
+  for (let y = 0; y < tinggi; y += 1) {
+    const off = y * (lebar * 3 + 1);
+    baris[off] = 0;
+    for (let x = 0; x < lebar; x += 1) {
+      baris[off + 1 + x * 3] = r;
+      baris[off + 2 + x * 3] = g;
+      baris[off + 3 + x * 3] = b;
+    }
+  }
+  const idat = zlib.deflateSync(baris, { level: 9 });
+
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0))
+  ]);
+}
+
+/**
+ * [DSH-ICON-PNG-v1] Perbaiki file .png rusak di res/ (AAPT2 "file failed to compile").
+ */
+function fixCorruptIcons() {
+  const resDir = path.join(PROJECT_DIR, 'android', 'app', 'src', 'main', 'res');
+  if (!fs.existsSync(resDir)) return;
+
+  const ukuranMap = { 'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192 };
+  let diperbaiki = 0;
+  let dicek = 0;
+
+  const jalan = (dir) => {
+    let isi = [];
+    try { isi = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of isi) {
+      const penuh = path.join(dir, e.name);
+      if (e.isDirectory()) { jalan(penuh); continue; }
+
+      if (e.name.endsWith('.9.png')) continue; /* nine-patch punya format khusus, jangan diganti */
+      if (!/\.png$/i.test(e.name)) continue;
+
+      dicek += 1;
+      let data = null;
+      try { data = fs.readFileSync(penuh); } catch (_) { data = null; }
+      const valid = data && data.length > 8
+        && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47
+        && data[4] === 0x0d && data[5] === 0x0a && data[6] === 0x1a && data[7] === 0x0a;
+
+      if (valid) continue;
+
+      const namaFolder = path.basename(dir);
+      const ukuran = ukuranMap[namaFolder] || 48;
+      try {
+        fs.writeFileSync(penuh, buatPngSolid(ukuran, ukuran, 37, 99, 235));
+        diperbaiki += 1;
+        log(`icon rusak diganti PNG valid: ${path.relative(PROJECT_DIR, penuh)} (${data ? data.length : 0} byte)`);
+      } catch (error) {
+        log(`gagal memperbaiki icon ${path.relative(PROJECT_DIR, penuh)}: ${error.message}`);
+      }
+    }
+  };
+
+  jalan(resDir);
+  if (diperbaiki > 0) log(`[ICON] ${diperbaiki} dari ${dicek} PNG rusak diperbaiki`);
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -296,6 +389,7 @@ function main() {
   writeLocalProperties();
   fixDesugarVersions();
   fixDeprecatedGradleProps();
+  fixCorruptIcons();
 
   const kind = fs.existsSync(path.join(PROJECT_DIR, 'pubspec.yaml')) ? 'flutter'
     : fs.existsSync(path.join(PROJECT_DIR, 'gradlew')) ? 'android'
