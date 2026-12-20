@@ -230,12 +230,27 @@ jobs:
             # resmi Flutter (--android-skip-build-dependency-validation).
             LOG=/tmp/flutter_build.log
             set +e
-            if [ "$BUILD_TYPE" = "debug" ]; then
-              flutter build apk --debug 2>&1 | tee "$LOG"
-            else
-              flutter build apk --release --target-platform android-arm,android-arm64 2>&1 | tee "$LOG"
-            fi
-            STATUS=${PIPESTATUS[0]}
+            # [DSH-MVN-RETRY-v1] Maven Central bisa membalas 429 (Too Many
+            # Requests) karena IP runner dipakai bersama. Ulangi otomatis.
+            STATUS=1
+            PERCOBAAN=1
+            while [ "$PERCOBAAN" -le 3 ]; do
+              if [ "$BUILD_TYPE" = "debug" ]; then
+                flutter build apk --debug 2>&1 | tee "$LOG"
+              else
+                flutter build apk --release --target-platform android-arm,android-arm64 2>&1 | tee "$LOG"
+              fi
+              STATUS=${PIPESTATUS[0]}
+              if [ "$STATUS" -eq 0 ]; then break; fi
+              if grep -qiE "429|Too Many Requests|Gradle threw an error while downloading artifacts|Could not (GET|download|resolve)" "$LOG" && [ "$PERCOBAAN" -lt 3 ]; then
+                JEDA=$((PERCOBAAN * 20))
+                echo "??Maven/artifact gagal diunduh (429/jaringan) ??coba lagi ${PERCOBAAN}/3 dalam ${JEDA} dtk..."
+                sleep "$JEDA"
+                PERCOBAAN=$((PERCOBAAN + 1))
+                continue
+              fi
+              break
+            done
             set -e
 
             if [ "$STATUS" -ne 0 ] && grep -qiE "lower than Flutter's minimum supported version|dependency-validation" "$LOG"; then
@@ -266,11 +281,27 @@ jobs:
             cd "$(dirname "$GRADLE")"
             chmod +x gradlew
             echo "🚀 Native project: $(pwd)"
-            if [ "$BUILD_TYPE" = "debug" ]; then
-              ./gradlew assembleDebug --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true
-            else
-              ./gradlew assembleRelease --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true
-            fi
+            # [DSH-MVN-RETRY-v1] Retry untuk 429 / gagal unduh artifact
+            NG=1
+            set +e
+            while [ "$NG" -le 3 ]; do
+              if [ "$BUILD_TYPE" = "debug" ]; then
+                ./gradlew assembleDebug --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true 2>&1 | tee /tmp/native_build.log
+              else
+                ./gradlew assembleRelease --no-daemon --stacktrace -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true 2>&1 | tee /tmp/native_build.log
+              fi
+              NS=${PIPESTATUS[0]}
+              if [ "$NS" -eq 0 ]; then break; fi
+              if grep -qiE "429|Too Many Requests|Could not (GET|download|resolve)" /tmp/native_build.log && [ "$NG" -lt 3 ]; then
+                echo "??Maven 429/jaringan ??coba lagi ${NG}/3..."
+                sleep $((NG * 20))
+                NG=$((NG + 1))
+                continue
+              fi
+              break
+            done
+            set -e
+            exit "$NS"
           fi
 
       - name: Kumpulkan APK
