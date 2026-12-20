@@ -197,18 +197,44 @@ jobs:
             VARIANT="assembleRelease"
             if [ "$BUILD_TYPE" = "debug" ]; then VARIANT="assembleDebug"; fi
             echo "🚀 Gradle: $(pwd)"
-            ./gradlew "$VARIANT" --no-daemon --stacktrace --build-cache -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true
+            # [DSH-MVN-RETRY-v1] retry 429 / gagal unduh artifact
+            set +e
+            NG=1
+            while [ "$NG" -le 3 ]; do
+              ./gradlew "$VARIANT" --no-daemon --stacktrace --build-cache -Pandroid.useAndroidX=true -Pandroid.enableJetifier=true 2>&1 | tee /tmp/native_build.log
+              NS=${PIPESTATUS[0]}
+              if [ "$NS" -eq 0 ]; then break; fi
+              if grep -qiE "429|Too Many Requests|Could not (GET|download|resolve)" /tmp/native_build.log && [ "$NG" -lt 3 ]; then
+                echo "Maven 429/jaringan - coba lagi ${NG}/3..."; sleep $((NG * 20)); NG=$((NG + 1)); continue
+              fi
+              break
+            done
+            set -e
+            exit "$NS"
           elif [ -f pubspec.yaml ] || [ -n "$(find . -maxdepth 3 -name pubspec.yaml -print -quit)" ]; then
             # [BUILD-ROOT-v1] ternyata project Flutter yang dikirim ke workflow android
             CAND="$(find . -maxdepth 3 -name pubspec.yaml -print -quit)"
             cd "$(dirname "$CAND")"
             echo "🔥 Flutter fallback: $(pwd)"
             flutter pub get
-            if [ "$BUILD_TYPE" = "debug" ]; then
-              flutter build apk --debug
-            else
-              flutter build apk --release --target-platform android-arm,android-arm64
-            fi
+            # [DSH-MVN-RETRY-v1] retry 429 / gagal unduh artifact
+            set +e
+            NG=1
+            while [ "$NG" -le 3 ]; do
+              if [ "$BUILD_TYPE" = "debug" ]; then
+                flutter build apk --debug 2>&1 | tee /tmp/native_build.log
+              else
+                flutter build apk --release --target-platform android-arm,android-arm64 2>&1 | tee /tmp/native_build.log
+              fi
+              NS=${PIPESTATUS[0]}
+              if [ "$NS" -eq 0 ]; then break; fi
+              if grep -qiE "429|Too Many Requests|Gradle threw an error while downloading artifacts|Could not (GET|download|resolve)" /tmp/native_build.log && [ "$NG" -lt 3 ]; then
+                echo "Maven 429/jaringan - coba lagi ${NG}/3..."; sleep $((NG * 20)); NG=$((NG + 1)); continue
+              fi
+              break
+            done
+            set -e
+            exit "$NS"
           else
             echo "❌ ERROR: gradlew maupun pubspec.yaml tidak ditemukan"
             ls -la
