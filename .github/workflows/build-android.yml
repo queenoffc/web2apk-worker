@@ -29,6 +29,11 @@ on:
         required: false
         type: string
         default: '{}'
+      flutter_version:
+        description: Override versi Flutter untuk job ini (opsional)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
