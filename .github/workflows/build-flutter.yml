@@ -151,7 +151,12 @@ jobs:
               # (base lama butuh NDK 25/26). Hanya dipasang lewat langkah di atas.
               echo "ndkVersion project dipertahankan";
             else
-              sed -i "0,/android {/s//android {\n    ndkVersion \"$NDK\"/" "$f"
+              # [DSH-NDK-KTS-v1] build.gradle.kts WAJIB pakai 'ndkVersion = "x"';
+              # sintaks Groovy 'ndkVersion "x"' = Unexpected tokens di Kotlin.
+              case "$f" in
+                *.kts) sed -i "0,/android {/s//android {\n    ndkVersion = \"$NDK\"/" "$f" ;;
+                *) sed -i "0,/android {/s//android {\n    ndkVersion \"$NDK\"/" "$f" ;;
+              esac
             fi
             echo "--- $f ---"; grep -n 'ndkVersion' "$f" || true
           done
