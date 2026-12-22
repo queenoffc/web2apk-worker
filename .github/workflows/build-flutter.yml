@@ -25,6 +25,11 @@ on:
         required: false
         type: string
         default: '{}'
+      flutter_version:
+        description: Override versi Flutter untuk job ini (mis. 3.50.4)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -71,7 +76,7 @@ jobs:
         # Versi dipatok (default 3.41.9) dan bisa dioverride lewat
         # Settings -> Variables -> FLUTTER_VERSION di repo GitHub.
         with:
-          flutter-version: ${{ vars.FLUTTER_VERSION || '3.41.9' }}
+          flutter-version: ${{ inputs.flutter_version || vars.FLUTTER_VERSION || '3.41.9' }}
           cache: true
 
       # Cache Gradle (dependency AndroidX/AGP) supaya tidak diunduh ulang.
