@@ -357,6 +357,47 @@ function fixCorruptIcons() {
   if (diperbaiki > 0) log(`[ICON] ${diperbaiki} dari ${dicek} PNG rusak diperbaiki`);
 }
 
+
+/**
+ * [DSH-DESUGAR-DSL-v2] Samakan nama properti desugaring sesuai DSL.
+ * Flutter/AGP bisa menulis 'setCoreLibraryDesugaringEnabled(true)' atau
+ * 'isCoreLibraryDesugaringEnabled = true' di build.gradle.kts -> error
+ * "Unresolved reference: setCoreLibraryDesugaringEnabled".
+ * Kotlin DSL yang benar (AGP baru): coreLibraryDesugaringEnabled = true
+ * Groovy DSL: coreLibraryDesugaringEnabled true
+ */
+function fixDesugaringDsl() {
+  const target = [
+    'android/app/build.gradle',
+    'android/app/build.gradle.kts',
+    'android/build.gradle',
+    'android/build.gradle.kts'
+  ];
+  let berubah = 0;
+  for (const rel of target) {
+    const file = path.join(PROJECT_DIR, rel);
+    if (!fs.existsSync(file)) continue;
+    const asli = fs.readFileSync(file, 'utf8');
+    let isi = asli;
+    const isKts = rel.endsWith('.kts');
+    if (isKts) {
+      isi = isi
+        .replace(/setCoreLibraryDesugaringEnabled\(\s*(true|false)\s*\)/g, 'coreLibraryDesugaringEnabled = $1')
+        .replace(/\bisCoreLibraryDesugaringEnabled\s*=\s*(true|false)/g, 'coreLibraryDesugaringEnabled = $1')
+        .replace(/\bisCoreLibraryDesugaringEnabled\b/g, 'coreLibraryDesugaringEnabled')
+        .replace(/\bcoreLibraryDesugaringEnabled\s*=\s*/g, 'coreLibraryDesugaringEnabled = ');
+    } else {
+      isi = isi
+        .replace(/setCoreLibraryDesugaringEnabled\(\s*(true|false)\s*\)/g, 'coreLibraryDesugaringEnabled $1')
+        .replace(/\bisCoreLibraryDesugaringEnabled\s*=\s*(true|false)/g, 'coreLibraryDesugaringEnabled $1')
+        .replace(/\bisCoreLibraryDesugaringEnabled\b/g, 'coreLibraryDesugaringEnabled')
+        .replace(/\bcoreLibraryDesugaringEnabled\s*=\s*(true|false)/g, 'coreLibraryDesugaringEnabled $1');
+    }
+    if (isi !== asli) { fs.writeFileSync(file, isi); berubah += 1; }
+  }
+  if (berubah) log('DSL desugaring dinormalkan (' + berubah + ' file)');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -388,6 +429,7 @@ function main() {
 
   writeLocalProperties();
   fixDesugarVersions();
+  fixDesugaringDsl();
   fixDeprecatedGradleProps();
   fixCorruptIcons();
 
