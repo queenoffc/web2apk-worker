@@ -381,11 +381,12 @@ function fixDesugaringDsl() {
     let isi = asli;
     const isKts = rel.endsWith('.kts');
     if (isKts) {
+      /* [DSH-DESUGAR-DSL-v3] Kotlin DSL (AGP 8.x) propertinya isCoreLibraryDesugaringEnabled.
+       * coreLibraryDesugaringEnabled = true -> Unresolved reference di .kts. */
       isi = isi
-        .replace(/setCoreLibraryDesugaringEnabled\(\s*(true|false)\s*\)/g, 'coreLibraryDesugaringEnabled = $1')
-        .replace(/\bisCoreLibraryDesugaringEnabled\s*=\s*(true|false)/g, 'coreLibraryDesugaringEnabled = $1')
-        .replace(/\bisCoreLibraryDesugaringEnabled\b/g, 'coreLibraryDesugaringEnabled')
-        .replace(/\bcoreLibraryDesugaringEnabled\s*=\s*/g, 'coreLibraryDesugaringEnabled = ');
+        .replace(/setCoreLibraryDesugaringEnabled\(\s*(true|false)\s*\)/g, 'isCoreLibraryDesugaringEnabled = $1')
+        .replace(/\bcoreLibraryDesugaringEnabled\s*=\s*(true|false)/g, 'isCoreLibraryDesugaringEnabled = $1')
+        .replace(/\bisCoreLibraryDesugaringEnabled\b/g, 'isCoreLibraryDesugaringEnabled');
     } else {
       isi = isi
         .replace(/setCoreLibraryDesugaringEnabled\(\s*(true|false)\s*\)/g, 'coreLibraryDesugaringEnabled $1')
