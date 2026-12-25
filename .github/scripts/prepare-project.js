@@ -399,6 +399,67 @@ function fixDesugaringDsl() {
   if (berubah) log('DSL desugaring dinormalkan (' + berubah + ' file)');
 }
 
+
+/**
+ * [DSH-GH-AGP-UPGRADE-v1] Flutter baru (3.50.x, dipakai saat paket butuh Dart
+ * lebih baru) menolak AGP lama dengan error:
+ *   ApplicationExtension.getDefaultConfig()
+ * Sama seperti VPS: naikkan AGP ke 8.12.0, Kotlin ke 2.1.20, Gradle wrapper ke 8.14.
+ * Hanya menaikkan versi yang lebih lama (tidak menurunkan yang lebih baru).
+ */
+function fixAgpUntukFlutterBaru() {
+  const target = [
+    'android/build.gradle', 'android/build.gradle.kts',
+    'android/settings.gradle', 'android/settings.gradle.kts',
+    'android/app/build.gradle', 'android/app/build.gradle.kts',
+    'android/gradle/libs.versions.toml'
+  ];
+  const cmpVersi = (a, b) => {
+    const pa = String(a || '0').split(/[^0-9]+/).filter(Boolean).map(Number);
+    const pb = String(b).split(/[^0-9]+/).filter(Boolean).map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d !== 0) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  };
+  const naik = (lama, minimal, targetBaru) => {
+    if (!lama) return targetBaru;
+    return cmpVersi(lama, minimal) < 0 ? targetBaru : lama;
+  };
+  let berubah = 0;
+  for (const rel of target) {
+    const file = path.join(PROJECT_DIR, rel);
+    if (!fs.existsSync(file)) continue;
+    let isi = fs.readFileSync(file, 'utf8');
+    const asli = isi;
+    // plugin id di plugins { } atau settings pluginManagement
+    isi = isi.replace(/((?:id\s*\(?\s*)?['"]com\.android\.(?:application|library)['"]\s*\)?\s*version\s*['"])([^'"]+)(['"])/g,
+      (m, a, v, c) => a + naik(v, '8.12.0', '8.12.0') + c);
+    isi = isi.replace(/(com\.android\.tools\.build:gradle:)([0-9][^'"\s]*)/g,
+      (m, a, v) => a + naik(v, '8.12.0', '8.12.0'));
+    isi = isi.replace(/((?:id\s*\(?\s*)?['"]org\.jetbrains\.kotlin\.android['"]\s*\)?\s*version\s*['"])([^'"]+)(['"])/g,
+      (m, a, v, c) => a + naik(v, '2.1.20', '2.1.20') + c);
+    isi = isi.replace(/(org\.jetbrains\.kotlin:kotlin-gradle-plugin:)([0-9][^'"\s]*)/g,
+      (m, a, v) => a + naik(v, '2.1.20', '2.1.20'));
+    isi = isi.replace(/(ext\.kotlin_version\s*=\s*['"])([^'"]+)(['"])/g, (m, a, v, c) => a + naik(v, '2.1.20', '2.1.20') + c);
+    isi = isi.replace(/(^|[^a-zA-Z_])kotlin_version\s*=\s*['"]([^'"]+)(['"])/g, (m, p1, v, c) => p1 + 'kotlin_version = "' + naik(v, '2.1.20', '2.1.20') + '"');
+    // versi di libs.versions.toml
+    isi = isi.replace(/^(agp\s*=\s*["'])([^"']+)(["'])/gm, (m, a, v, c) => a + naik(v, '8.12.0', '8.12.0') + c);
+    isi = isi.replace(/^(kotlin\s*=\s*["'])([^"']+)(["'])/gm, (m, a, v, c) => a + naik(v, '2.1.20', '2.1.20') + c);
+    if (isi !== asli) { fs.writeFileSync(file, isi); berubah += 1; }
+  }
+  // Gradle wrapper minimal 8.14
+  const wrap = path.join(PROJECT_DIR, 'android/gradle/wrapper/gradle-wrapper.properties');
+  if (fs.existsSync(wrap)) {
+    let w = fs.readFileSync(wrap, 'utf8');
+    const asli = w;
+    w = w.replace(/gradle-[0-9][0-9.]*(?:-[a-z]+)?\.zip/g, 'gradle-8.14-bin.zip');
+    if (w !== asli) { fs.writeFileSync(wrap, w); berubah += 1; }
+  }
+  if (berubah) log('AGP/Kotlin/Gradle untuk Flutter baru diperbarui (' + berubah + ' file)');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -431,6 +492,7 @@ function main() {
   writeLocalProperties();
   fixDesugarVersions();
   fixDesugaringDsl();
+  fixAgpUntukFlutterBaru();
   fixDeprecatedGradleProps();
   fixCorruptIcons();
 
