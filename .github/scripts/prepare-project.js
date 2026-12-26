@@ -505,6 +505,35 @@ function fixMissingPackages() {
   log('dependency hilang ditambahkan ke pubspec: ' + hilang.join(', '));
 }
 
+
+/**
+ * [DSH-GH-COMPILESDK-36-v1] Plugin/AndroidX terbaru (activity 1.12, core 1.18,
+ * navigationevent) mewajibkan compileSdk 36. Kalau project masih 35 atau pakai
+ * 'flutter.compileSdkVersion' (yang di Flutter ini = 35), checkReleaseAarMetadata
+ * gagal. Naikkan compileSdk app/root jadi 36.
+ */
+function fixCompileSdk36() {
+  const files = [
+    'android/app/build.gradle.kts', 'android/app/build.gradle',
+    'android/build.gradle.kts', 'android/build.gradle'
+  ];
+  let berubah = 0;
+  for (const rel of files) {
+    const file = path.join(PROJECT_DIR, rel);
+    if (!fs.existsSync(file)) continue;
+    let isi = fs.readFileSync(file, 'utf8');
+    const asal = isi;
+    if (file.endsWith('.kts')) {
+      isi = isi.replace(/^([ \t]*)(compileSdk|compileSdkVersion)[ \t]*=[ \t]*[^\r\n]+/gm, '$1compileSdk = 36');
+      isi = isi.replace(/^([ \t]*)(compileSdk|compileSdkVersion)[ \t]+[^=\r\n][^\r\n]*/gm, '$1compileSdk = 36');
+    } else {
+      isi = isi.replace(/^([ \t]*)(compileSdk|compileSdkVersion)(\s*=\s*|\s+)[^\r\n]+/gm, '$1compileSdk 36');
+    }
+    if (isi !== asal) { fs.writeFileSync(file, isi); berubah += 1; log('compileSdk -> 36: ' + rel); }
+  }
+  if (berubah) log('compileSdk 36 diterapkan (' + berubah + ' file)');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -539,6 +568,7 @@ function main() {
   fixDesugaringDsl();
   fixAgpUntukFlutterBaru();
   fixMissingPackages();
+  fixCompileSdk36();
   fixDeprecatedGradleProps();
   fixCorruptIcons();
 
