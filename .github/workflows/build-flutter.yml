@@ -232,6 +232,113 @@ jobs:
             printf "\norg.gradle.daemon=false\norg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8\norg.gradle.workers.max=2\norg.gradle.parallel=false\norg.gradle.vfs.watch=false\nkotlin.compiler.execution.strategy=in-process\n" >> "$F"
             echo "--- $F ---"; grep -E "org.gradle|kotlin.compiler" "$F" || true
           done
+      # [AUTO-PKG-v1] Project kadang mengimpor package yang belum terdaftar
+      # di pubspec (mis. google_fonts) sehingga compile Dart gagal dengan
+      # "Couldn't resolve the package". Step ini memindai import
+      # package:... di lib/, lalu menambahkan package yang benar-benar
+      # hilang (tidak ada di dependencies/dev_dependencies/pubspec.lock)
+      # dengan flutter pub add sebelum build. Package SDK Flutter dan
+      # package project sendiri dilewati. Kegagalan menambah satu package
+      # hanya diberi peringatan, build tetap jalan agar error aslinya
+      # terlihat di log.
+      - name: Tambah package yang hilang dari pubspec
+        run: |
+          cd work/project
+          python3 - <<'PYEOF'
+          import os, re, subprocess, sys
+
+          SDK_PACKAGES = {
+              "flutter", "flutter_test", "flutter_web_plugins", "sky_engine",
+              "flutter_driver", "integration_test", "fuchsia_remote_debug_protocol",
+          }
+
+          def find_pubspec():
+              if os.path.isfile("pubspec.yaml"):
+                  return "."
+              for root, dirs, files in os.walk("."):
+                  depth = root.count(os.sep)
+                  dirs[:] = [d for d in dirs if d not in ("build", ".git", ".dart_tool")]
+                  if depth >= 3:
+                      dirs[:] = []
+                  if "pubspec.yaml" in files:
+                      return root
+              return None
+
+          root = find_pubspec()
+          if not root:
+              print("Tidak ada pubspec.yaml, lewati auto-package")
+              sys.exit(0)
+          os.chdir(root)
+          print("Root project:", os.getcwd())
+
+          pubspec = open("pubspec.yaml", encoding="utf-8", errors="replace").read()
+          m = re.search(r"(?m)^name:\s*([A-Za-z0-9_]+)", pubspec)
+          own = m.group(1) if m else ""
+
+          declared = set()
+          section = None
+          for line in pubspec.splitlines():
+              top = re.match(r"^([A-Za-z_]+):", line)
+              if top:
+                  section = top.group(1)
+                  continue
+              if section in ("dependencies", "dev_dependencies", "dependency_overrides"):
+                  dep = re.match(r"^  ([A-Za-z0-9_]+):", line)
+                  if dep:
+                      declared.add(dep.group(1))
+
+          locked = set()
+          if os.path.isfile("pubspec.lock"):
+              lock = open("pubspec.lock", encoding="utf-8", errors="replace").read()
+              locked = set(re.findall(r"(?m)^  ([A-Za-z0-9_]+):\s*$", lock))
+
+          imported = set()
+          pattern = re.compile(r"""^\s*(?:import|export)\s+['"]package:([a-z][a-z0-9_]*)/""", re.M)
+          for base in ("lib", "bin"):
+              if not os.path.isdir(base):
+                  continue
+              for dirpath, dirs, files in os.walk(base):
+                  dirs[:] = [d for d in dirs if d not in ("build", ".dart_tool")]
+                  for name in files:
+                      if name.endswith(".dart"):
+                          text = open(os.path.join(dirpath, name), encoding="utf-8", errors="replace").read()
+                          imported.update(pattern.findall(text))
+
+          missing = sorted(
+              p for p in imported
+              if p != own and p not in SDK_PACKAGES and p not in declared and p not in locked
+          )
+          print("Import package:", ", ".join(sorted(imported)) or "-")
+          if not missing:
+              print("Semua package import sudah terdaftar, tidak ada yang ditambah")
+              sys.exit(0)
+          if len(missing) > 20:
+              print("Package hilang terlalu banyak (%d), hanya 20 pertama yang dicoba" % len(missing))
+              missing = missing[:20]
+          print("Package hilang dari pubspec:", ", ".join(missing))
+
+          dry = os.environ.get("AUTO_PKG_DRY") == "1"
+          for pkg in missing:
+              if dry:
+                  print("[dry-run] flutter pub add", pkg)
+                  continue
+              ok = False
+              for spec in (pkg, pkg + ":any"):
+                  print("Menambah", spec, "...")
+                  proc = subprocess.run(
+                      ["flutter", "pub", "add", spec],
+                      capture_output=True, text=True, timeout=300,
+                  )
+                  tail = (proc.stdout + proc.stderr).strip().splitlines()[-5:]
+                  for line in tail:
+                      print(" ", line)
+                  if proc.returncode == 0:
+                      ok = True
+                      break
+              if not ok:
+                  print("PERINGATAN: gagal menambah", pkg, "- build dilanjutkan, error aslinya akan terlihat di log")
+          PYEOF
+
       - name: Build APK
         env:
           BUILD_TYPE: ${{ fromJSON(inputs.payload).buildType }}
