@@ -339,6 +339,17 @@ jobs:
                   print("PERINGATAN: gagal menambah", pkg, "- build dilanjutkan, error aslinya akan terlihat di log")
           PYEOF
 
+      # [DSH-GH-WRAPPER-v2] Pastikan Gradle wrapper >= 8.14 SEBELUM build.
+      # AGP 8.12 (yang dipasang prepare-project) menuntut Gradle >= 8.13;
+      # project yang masih membawa wrapper 8.7 gagal: Minimum supported Gradle version is 8.13.
+      - name: Pastikan Gradle wrapper kompatibel
+        run: |
+          set -e
+          find work/project -name gradle-wrapper.properties -not -path '*/build/*' -print0 | while IFS= read -r -d '' F; do
+            sed -i -E 's#gradle-[0-9][0-9.]*([a-z-]*)?\.zip#gradle-8.14-bin.zip#g' "$F"
+            echo "WRAPPER $F -> $(grep -o 'gradle-[0-9][^ ]*' "$F" | head -1)"
+          done
+
       # [DSH-GH-ENCRYPT-v2] Enkripsi domain & semua URL literal sensitif (server,
       # GitHub raw, API) memakai ChaCha20 + vault di lib/queen_enc.dart.
       - name: Enkripsi domain & URL sensitif
