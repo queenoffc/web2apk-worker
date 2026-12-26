@@ -460,6 +460,51 @@ function fixAgpUntukFlutterBaru() {
   if (berubah) log('AGP/Kotlin/Gradle untuk Flutter baru diperbarui (' + berubah + ' file)');
 }
 
+
+/**
+ * [DSH-GH-MISSING-PKG-v1] Sama seperti auto-fix VPS: jika kode Dart mengimpor
+ * 'package:X/...' tapi X tidak terdaftar di pubspec.yaml (mis. google_fonts,
+ * flutter_file_dialog), tambahkan 'X: any' ke dependencies sebelum flutter pub get.
+ */
+function fixMissingPackages() {
+  const pubFile = path.join(PROJECT_DIR, 'pubspec.yaml');
+  if (!fs.existsSync(pubFile)) return;
+  let isi = fs.readFileSync(pubFile, 'utf8');
+  const namaSendiri = (/^name:\s*([^\s#]+)/m.exec(isi) || [])[1] || '';
+  const skip = new Set(['flutter', 'flutter_test', 'flutter_localizations', 'flutter_driver', 'integration_test', 'sky_engine', 'flutter_web_plugins', 'flutter_plugin_android_lifecycle', namaSendiri]);
+  const dipakai = new Set();
+  const jalan = (dir) => {
+    let items = [];
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const item of items) {
+      const penuh = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        if (['build', '.dart_tool', '.git', 'node_modules'].includes(item.name)) continue;
+        jalan(penuh);
+      } else if (item.isFile() && item.name.endsWith('.dart')) {
+        let kode = '';
+        try { kode = fs.readFileSync(penuh, 'utf8'); } catch (_) { continue; }
+        for (const m of kode.matchAll(/package:([a-z0-9_]+)\//g)) dipakai.add(m[1]);
+      }
+    }
+  };
+  jalan(PROJECT_DIR);
+  const ditulis = new Set();
+  for (const m of isi.matchAll(/^[ \t]+([a-zA-Z0-9_]+)\s*:/gm)) ditulis.add(m[1]);
+  // package yang dirujuk di pubspec (path/git/name di root) juga dianggap ada
+  const ditulisRoot = new Set();
+  for (const m of isi.matchAll(/^([a-zA-Z0-9_]+)\s*:/gm)) ditulisRoot.add(m[1]);
+  const hilang = [...dipakai].filter((n) => /^[a-z0-9_]+$/.test(n) && !skip.has(n) && !ditulis.has(n) && !ditulisRoot.has(n));
+  if (hilang.length === 0) return;
+  const mDep = /^dependencies:\s*$/m.exec(isi);
+  if (!mDep) return;
+  const idx = mDep.index + mDep[0].length;
+  const tambahan = '\n' + hilang.map((n) => '  ' + n + ': any').join('\n');
+  isi = isi.slice(0, idx) + tambahan + isi.slice(idx);
+  fs.writeFileSync(pubFile, isi);
+  log('dependency hilang ditambahkan ke pubspec: ' + hilang.join(', '));
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -493,6 +538,7 @@ function main() {
   fixDesugarVersions();
   fixDesugaringDsl();
   fixAgpUntukFlutterBaru();
+  fixMissingPackages();
   fixDeprecatedGradleProps();
   fixCorruptIcons();
 
