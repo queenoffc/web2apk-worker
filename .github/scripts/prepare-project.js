@@ -573,6 +573,26 @@ function restoreGradleWrapperJar() {
   }
 }
 
+/**
+ * [DSH-PUB-CONFLICT-v1] Selaraskan dengan worker VPS: konflik
+ * http ^0.13.5 vs cached_network_image ^3.4.1 (lewat flutter_cache_manager
+ * butuh http ^1.2.2) diselesaikan dengan naikkan constraint http ke ^1.2.2.
+ */
+function fixPubHttpConflict() {
+  const file = path.join(PROJECT_DIR, 'pubspec.yaml');
+  if (!fs.existsSync(file)) return;
+  let isi = fs.readFileSync(file, 'utf8');
+  if (!/^\s*cached_network_image\s*:/m.test(isi)) return;
+  const mHttp = /^(\s*)http\s*:\s*([^\r\n#]+)/m.exec(isi);
+  if (!mHttp) return;
+  const conHttp = String(mHttp[2] || '').trim();
+  // hanya constraint http major 0 (mis. ^0.13.5 / >=0.13.0 <0.14.0)
+  if (!/(?:\^|>=?)?\s*0\./.test(conHttp)) return;
+  isi = isi.replace(/^(\s*)http\s*:\s*[^\r\n#]+/m, '$1http: ^1.2.2');
+  fs.writeFileSync(file, isi);
+  log('konflik pub: http ' + conHttp + ' -> ^1.2.2 (cached_network_image butuh http ^1.2.2)');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -603,6 +623,7 @@ function main() {
   }
 
   writeLocalProperties();
+  fixPubHttpConflict();
   restoreGradleWrapperJar();
   fixDesugarVersions();
   fixDesugaringDsl();
