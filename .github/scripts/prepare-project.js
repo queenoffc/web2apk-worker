@@ -534,6 +534,45 @@ function fixCompileSdk36() {
   if (berubah) log('compileSdk 36 diterapkan (' + berubah + ' file)');
 }
 
+/**
+ * [DSH-GH-WRAPPER-JAR-v1] ZIP Android native sering tidak menyertakan
+ * gradle/wrapper/gradle-wrapper.jar (hanya gradlew + properties). Tanpa jar,
+ * ./gradlew gagal: Could not find or load main class
+ * org.gradle.wrapper.GradleWrapperMain. Salin jar dari template native.
+ */
+function restoreGradleWrapperJar() {
+  const tplJar = path.resolve('gh-template', 'android-native', 'gradle', 'wrapper', 'gradle-wrapper.jar');
+  if (!fs.existsSync(tplJar)) { log('template gradle-wrapper.jar tidak ada; lewati restore wrapper'); return; }
+  const roots = new Set();
+  const tambahRoot = (dir) => {
+    if (fs.existsSync(path.join(dir, 'gradlew'))) roots.add(path.resolve(dir));
+  };
+  tambahRoot(PROJECT_DIR);
+  tambahRoot(path.join(PROJECT_DIR, 'android'));
+  const cari = (dir, depth) => {
+    if (depth > 4) return;
+    let items = [];
+    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const it of items) {
+      if (!it.isDirectory() || ['build', '.git', '.gradle', 'node_modules'].includes(it.name)) continue;
+      const full = path.join(dir, it.name);
+      tambahRoot(full);
+      cari(full, depth + 1);
+    }
+  };
+  cari(PROJECT_DIR, 0);
+  for (const root of roots) {
+    const target = path.join(root, 'gradle', 'wrapper', 'gradle-wrapper.jar');
+    let perlu = !fs.existsSync(target);
+    if (!perlu) { try { perlu = fs.statSync(target).size === 0; } catch (_) { perlu = true; } }
+    if (perlu) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(tplJar, target);
+      log('gradle-wrapper.jar dipulihkan dari template: ' + path.relative(PROJECT_DIR, target));
+    }
+  }
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -564,6 +603,7 @@ function main() {
   }
 
   writeLocalProperties();
+  restoreGradleWrapperJar();
   fixDesugarVersions();
   fixDesugaringDsl();
   fixAgpUntukFlutterBaru();
