@@ -217,6 +217,8 @@ jobs:
           GRADLE="$(find . -maxdepth 3 -name gradlew -type f | head -1 || true)"
           if [ -n "$GRADLE" ]; then
             cd "$(dirname "$GRADLE")"
+            # [DSH-CRLF-GRADLEW-v1] ZIP Windows CRLF bikin shebang env sh gagal
+            sed -i 's/\r$//' gradlew
             chmod +x gradlew
             VARIANT="assembleRelease"
             if [ "$BUILD_TYPE" = "debug" ]; then VARIANT="assembleDebug"; fi
