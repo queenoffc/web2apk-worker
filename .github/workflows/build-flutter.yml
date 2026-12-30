@@ -436,6 +436,8 @@ jobs:
               exit 1
             fi
             cd "$(dirname "$GRADLE")"
+            # [DSH-CRLF-GRADLEW-v1] ZIP Windows CRLF bikin shebang env sh gagal
+            sed -i 's/\r$//' gradlew
             chmod +x gradlew
             echo "🚀 Native project: $(pwd)"
             # [DSH-MVN-RETRY-v1] Retry untuk 429 / gagal unduh artifact
