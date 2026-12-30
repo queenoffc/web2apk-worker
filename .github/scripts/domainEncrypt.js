@@ -233,18 +233,35 @@ object QueenKey {
 `;
 }
 
-/** Tahap 1: scan URL sensitif (http/https, tanpa interpolasi $) di lib/. */
+/** Tahap 1: scan URL/host sensitif di lib/. [DSH-ENCRYPT-v3] */
 function skripScan(domain) {
   return `const fs=require('fs');const path=require('path');
 const ROOT=process.cwd();const HELPER='queen_enc.dart';const DOMAIN=${JSON.stringify(String(domain || '').toLowerCase())};
 function daftar(dir,out){for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(['.git','build','.dart_tool','ios','android','windows','linux','macos','web'].includes(e.name))continue;const f=path.join(dir,e.name);if(e.isDirectory())daftar(f,out);else if(e.name.endsWith('.dart')&&e.name!==HELPER)out.push(f);}return out;}
-const hasil=[];const ada=new Set();
-for(const f of daftar(path.join(ROOT,'lib'),[])){const s=fs.readFileSync(f,'utf8');const re=/(['"])((?:\\\\.|(?!\\1)[^\\\\\\r\\n])*)\\1/g;let m;while((m=re.exec(s))){const raw=m[2];if(raw.includes('$')||raw.includes('\\\\'))continue;const t=raw.trim();if(t.length<8||t.length>2000)continue;if(!/^https?:\\/\\/[^\\s]+$/i.test(t))continue;if(!ada.has(t)){ada.add(t);hasil.push(t);}}}
-console.log('SCAN_JSON='+Buffer.from(JSON.stringify(hasil),'utf8').toString('base64'));
+const literals=[];
+for(const f of daftar(path.join(ROOT,'lib'),[])){const s=fs.readFileSync(f,'utf8');const re=/(['"])((?:\\\\.|(?!\\1)[^\\\\\\r\\n])*)\\1/g;let m;while((m=re.exec(s))){const ch=s[m.index-1];if(ch==='r'||ch==='R')continue;literals.push(m[2]);}}
+const tokens=[];const set=new Set();
+function add(t){t=String(t||'').trim();if(t.length<4||t.length>2000)return;if(!set.has(t)){set.add(t);tokens.push(t);}}
+// 1) URL literal penuh tanpa interpolasi -> enkripsi seluruh URL
+for(const raw of literals){if(raw.includes('\\\\')||raw.includes('$'))continue;const t=raw.trim();if(/^https?:\\/\\/[^\\s]+$/i.test(t))add(t);}
+// 2) Origin dari URL ber-interpolasi (mis. https://host/path/$id) -> enkripsi origin
+for(const raw of literals){if(raw.includes('\\\\'))continue;const re=/https?:\\/\\/[^\\s'"$]+/gi;let m;while((m=re.exec(raw))){const o=/^https?:\\/\\/[^\\/\\s'"$?#]+/i.exec(m[0]);if(o)add(o[0]);}}
+// 3) Kumpulkan hostname dari token URL dan domain target
+const hosts=[];const hset=new Set();
+function addHost(h){h=String(h||'').toLowerCase().replace(/^https?:\\/\\//,'').split(/[\\/?#]/)[0].replace(/:\\d+$/,'').replace(/^\\*\\./,'').trim();if(!h||!h.includes('.')||/[\\s$]/.test(h))return;if(!hset.has(h)){hset.add(h);hosts.push(h);}}
+if(DOMAIN)addHost(DOMAIN);
+for(const t of tokens.slice())addHost(t);
+// 3b) Bare domain literal (mis. 'api.domain.com' atau 'domain.id:8080')
+const tldRe=/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:com|net|org|id|io|xyz|app|dev|site|online|store|my\\.id|co\\.id|ac\\.id|go\\.id|me|ly|gg|sh|cloud|tech|info|biz|icu|top|club|live|link|space|website|fun|pro|shop|asia|one|vip|tk|ml|ga|cf|gq)(?::\\d+)?$/i;
+for(const raw of literals){if(raw.includes('\\\\'))continue;const t=raw.trim();if(tldRe.test(t)){add(t);addHost(t);}}
+
+// 4) String literal yang memuat hostname (termasuk tanpa scheme / dengan $)
+for(const raw of literals){if(raw.includes('\\\\'))continue;const low=raw.toLowerCase();for(const h of hosts){if(!low.includes(h))continue;const t=raw.trim();if(!raw.includes('$')&&/^https?:\\/\\/[^\\s]+$/i.test(t))add(t);else add(h);}}
+console.log('SCAN_JSON='+Buffer.from(JSON.stringify(tokens),'utf8').toString('base64'));
 `;
 }
 
-/** Tahap 2: ganti literal URL yang ada di targetList menjadi QueenEnc.get(index). */
+/** Tahap 2: ganti URL/host yang ada di targetList menjadi QueenEnc.teks(index). */
 function skripPatch({ targetList, mode = 'dart' }) {
   const map = {};
   targetList.forEach((t, i) => { map[t] = i; });
@@ -257,10 +274,44 @@ function imporHelper(file,isi){if(/queen_enc\\.dart/.test(isi))return isi;const 
 fs.writeFileSync(path.join(ROOT,'lib',HELPER),fs.readFileSync('/tmp/queen_enc_dart.txt','utf8'));
 let diubah=[];let total=0;
 for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(file,'utf8');const re=/(['"])((?:\\\\.|(?!\\1)[^\\\\\\r\\n])*)\\1/g;const edits=[];const sudahConst=new Set();let m;
- while((m=re.exec(isi))){const raw=m[2];if(!Object.prototype.hasOwnProperty.call(MAP,raw.trim()))continue;const start=m.index;const end=start+m[0].length;
-  const cs=isi.lastIndexOf(';',start)+1;const before=isi.slice(cs,start);const mc=/\\b(?:static\\s+)?const\\b/.exec(before);
-  if(mc){const prefix=isi.slice(cs,cs+mc.index);const decl=/^\\s*(?:@[A-Za-z_][\\w.]*(?:\\([^)]*\\))?\\s*)*(?:static\\s+)?$/.test(prefix);if(!decl)continue;const constPos=cs+mc.index;if(!sudahConst.has(constPos)){sudahConst.add(constPos);edits.push({start:constPos,end:constPos+mc[0].length,text:/\\bstatic\\s+const\\b/.test(mc[0])?'static final':'final'});}}
-  edits.push({start:start,end:end,text:'QueenEnc.teks('+MAP[raw.trim()]+')'});total+=1;
+ while((m=re.exec(isi))){
+  const raw=m[2];const trimmed=raw.trim();
+  if(raw.includes('\\\\'))continue;
+  const pre=isi[m.index-1];if(pre==='r'||pre==='R')continue;
+  let teksLiteral=null;let replaceWhole=false;
+  if(!raw.includes('$')&&Object.prototype.hasOwnProperty.call(MAP,trimmed)){teksLiteral='QueenEnc.teks('+MAP[trimmed]+')';replaceWhole=true;}
+  else {
+   let isiBaru=raw;let ada=false;
+   const keys=Object.keys(MAP).filter((k)=>k&&raw.includes(k)).sort((a,b)=>b.length-a.length);
+   for(const k of keys){if(!isiBaru.includes(k))continue;isiBaru=isiBaru.split(k).join('\${QueenEnc.teks('+MAP[k]+')}');ada=true;}
+   if(ada)teksLiteral=m[1]+isiBaru+m[1];
+  }
+  if(teksLiteral===null)continue;
+  if(replaceWhole){
+    let prev=m.index-1;while(prev>=0&&/\\s/.test(isi[prev]))prev--;
+    let next=m.index+m[0].length;while(next<isi.length&&/\\s/.test(isi[next]))next++;
+    const beforeAdj=prev>=0&&(isi[prev]==="'"||isi[prev]==='"');
+    const afterAdj=next<isi.length&&(isi[next]==="'"||isi[next]==='"');
+    if(beforeAdj)teksLiteral='+ '+teksLiteral;
+    if(afterAdj)teksLiteral=teksLiteral+' +';
+  }
+  const cs=isi.lastIndexOf(';',m.index)+1;const before=isi.slice(cs,m.index);const constRe=/\\b(?:static\\s+)?const\\b/g;let mc;let constPos=-1;let constText='';let gagalConst=false;let jumlahConst=0;
+  while((mc=constRe.exec(before))){
+   constPos=cs+mc.index;constText=mc[0];jumlahConst+=1;
+   const after=before.slice(mc.index+mc[0].length);const eq=after.indexOf('=');const sp=after.search(/[\\(\\[\\{;]/);
+   const decl=eq>0&&(sp<0||eq<sp)&&/^[\\sA-Za-z0-9_$<>,?.]+$/.test(after.slice(0,eq));
+   if(jumlahConst>1||!decl){gagalConst=true;break;}
+   const namaMatch=/([A-Za-z_$][\\w$]*)\\s*$/.exec(after.slice(0,eq));
+   const namaVar=namaMatch?namaMatch[1]:'';
+   const polaDefault=new RegExp('[({,]\\\\s*(?:this\\\\.|super\\\\.)[A-Za-z_$][\\\\w$]*\\\\s*=\\\\s*'+namaVar+'\\\\b');
+   if(namaVar&&polaDefault.test(isi)){gagalConst=true;break;}
+  }
+  if(gagalConst)continue;
+  if(constPos>=0&&!sudahConst.has(constPos)){
+   sudahConst.add(constPos);
+   edits.push({start:constPos,end:constPos+constText.length,text:/\\bstatic\\s+const\\b/.test(constText)?'static final':'final'});
+  }
+  edits.push({start:m.index,end:m.index+m[0].length,text:teksLiteral});total+=1;
  }
  if(edits.length===0)continue;
  edits.sort((a,b)=>b.start-a.start);let baru=isi;for(const e of edits){baru=baru.slice(0,e.start)+e.text+baru.slice(e.end);}
@@ -291,16 +342,66 @@ async function scanTarget(ssh, projectPath, domain) {
  */
 async function terapkanKeProject(ssh, projectPath, urlTarget, opsi = {}) {
   const log = [];
-  const url = String(urlTarget || '').trim();
+  let url = String(urlTarget || '').trim();
+  const auto = !url;
   const mode = ['dart', 'native', 'server'].includes(opsi.mode) ? opsi.mode : 'dart';
   const configUrl = String(opsi.configUrl || '').trim();
   const pkg = String(opsi.packageName || 'com.web2apk.app').trim();
-  if (!url) return { ok: false, jumlah: 0, mode, log: ['URL target kosong — dilewati.'] };
-  const domain = url.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
-  if (!domain || !/\./.test(domain)) return { ok: false, jumlah: 0, mode, log: [`URL "${url}" tidak valid untuk enkripsi domain.`] };
+  const hitungDomain = (u) => String(u || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
+  let domain = url ? hitungDomain(url) : '';
+  if (url && (!domain || !/\./.test(domain))) return { ok: false, jumlah: 0, mode, log: [`URL "${url}" tidak valid untuk enkripsi domain.`] };
   if (mode === 'server' && !configUrl) return { ok: false, jumlah: 0, mode, log: ['Mode server butuh configUrl (endpoint konfigurasi).'] };
 
-  const scanned = await scanTarget(ssh, projectPath, domain);
+  /* [DSH-ENCRYPT-AUTO-v3] Mode ZIP tidak memberi URL target. Scan tetap
+   * dijalankan: semua URL literal/lib yang ditemukan ikut dienkripsi, jadi
+   * fitur tidak lagi diam-diam dilewati saat payload.url/domain kosong. */
+  const scanned = await scanTarget(ssh, projectPath, domain || '');
+  if (auto) {
+    if (!scanned.length) return { ok: false, jumlah: 0, mode, log: ['Tidak ada URL http(s) di lib/ yang bisa dienkripsi (atau URL hanya berbentuk variabel).'] };
+    /* [DSH-ENCRYPT-DOMAIN-PILIH-v2] Pilih domain utama backend bertingkat:
+     * 1) http + port non-standar (mis. bunda.queen-official.com:2026)
+     * 2) port non-standar
+     * 3) http non-pihak-ketiga
+     * 4) non-pihak-ketiga (frekuensi/port/domain queen-official)
+     * 5) fallback semua kandidat. URL media/CDN/API publik masuk thirdParty. */
+    const statOrigin = new Map();
+    const statHost = new Map();
+    const thirdParty = /(^|\.)(googleapis\.com|google\.com|gstatic\.com|openai\.com|github\.com|githubusercontent\.com|githubassets\.com|cloudflare\.com|tiktok\.com|whatsapp\.com|wa\.me|t\.me|youtube\.com|youtu\.be|pollinations\.ai|anilist\.co|ngl\.link|tikwm\.com|catbox\.moe|pixhost\.to|pixhost\.org|ipify\.org|ip-api\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|propellerads\.com|popads\.net|popcash\.net|exoclick\.com|juicyads\.com|mgid\.com|taboola\.com|outbrain\.com|adsterra\.com|hilltopads\.net|clickadu\.com|adcash\.com|myanimelist\.net|otakudesu\.ltd|subnime\.com|themoviedb\.org|tmdb\.org|lk21official\.cc|deezer\.com|alquran\.cloud|w3\.org)$/i;
+    const kandidat = [];
+    for (const t of scanned) {
+      const mOrig = /^(https?):\/\/([^\/\s]+)(?:\/.*)?$/i.exec(t);
+      if (!mOrig) continue;
+      const scheme = mOrig[1].toLowerCase();
+      const authority = mOrig[2].toLowerCase();
+      const host = authority.replace(/:\d+$/, '');
+      const origin = scheme + '://' + authority;
+      const portMatch = /:(\d+)$/.exec(authority);
+      const port = portMatch ? portMatch[1] : '';
+      statOrigin.set(origin, (statOrigin.get(origin) || 0) + 1);
+      statHost.set(host, (statHost.get(host) || 0) + 1);
+      let skor = statOrigin.get(origin) * 10 + statHost.get(host) * 2;
+      if (port && port !== '80' && port !== '443') skor += 60;
+      if (scheme === 'http') skor += 20;
+      if (/(^|\.)queen-official\.com$/i.test(host)) skor += 30;
+      if (/\.(?:workers\.dev|pages\.dev|vercel\.app|netlify\.app)$/i.test(host)) skor += 10;
+      const third = thirdParty.test(host) || /^(?:cdn|img|images|image|static|media|assets|files|avatars|upload|uploads)\./i.test(host);
+      if (third) skor -= 1000;
+      kandidat.push({ origin, host, skor, port, http: scheme === 'http', third });
+    }
+    const pilih = (arr) => arr.reduce((best, item) => (!best || item.skor > best.skor ? item : best), null);
+    const nonStdPort = (k) => Boolean(k.port && k.port !== '80' && k.port !== '443');
+    const pilihan = pilih(kandidat.filter((k) => !k.third && k.http && nonStdPort(k)))
+      || pilih(kandidat.filter((k) => !k.third && nonStdPort(k)))
+      || pilih(kandidat.filter((k) => !k.third && k.http))
+      || pilih(kandidat.filter((k) => !k.third))
+      || pilih(kandidat);
+    url = pilihan ? pilihan.origin : (scanned.find((x) => /^https?:\/\//i.test(x)) || scanned[0]);
+    domain = hitungDomain(url);
+    if (!domain || !/\./.test(domain)) return { ok: false, jumlah: 0, mode, log: ['URL hasil scan tidak valid: ' + url] };
+    log.push('Auto-scan domain utama: ' + url);
+    if (pilihan) log.push('Host terdeteksi: ' + [...statHost.keys()].slice(0, 12).join(', '));
+  }
+
   const targetList = [];
   const push = (t) => { if (t && !targetList.includes(t)) { targetList.push(t); return true; } return false; };
   push(url);
@@ -331,6 +432,18 @@ async function terapkanKeProject(ssh, projectPath, urlTarget, opsi = {}) {
   const cocok = /ENCRYPT_OK[^\n]*file=(\d+)/.exec(keluaran);
   const jumlah = cocok ? Number(cocok[1]) : 0;
   log.push(keluaran.split('\n').filter(Boolean).slice(-2).join(' | ') || '(tidak ada keluaran)');
+  let xmlClean = null;
+  if (/ENCRYPT_OK/.test(keluaran)) {
+    try {
+      const hostsXml = [...new Set(targetList.map(hitungDomain).filter((h) => h && h.includes('.')))];
+      const xmlScript = skripSanitizeXml(hostsXml);
+      const b64Xml = Buffer.from(xmlScript, 'utf8').toString('base64');
+      const xmlRes = await ssh.execCommand(`cd ${JSON.stringify(projectPath)} && echo ${b64Xml} | base64 -d | node -`).catch((error) => ({ code: 1, stdout: '', stderr: error.message }));
+      const xmlOut = String(xmlRes.stdout || xmlRes.stderr || '').trim();
+      const xm = /XML_CLEAN_OK files=(\d+)/.exec(xmlOut);
+      if (xm) { xmlClean = Number(xm[1]); if (xmlClean > 0) log.push('network_security_config dibersihkan: ' + xmlClean + ' file (domain target -> base-config cleartext)'); }
+    } catch (eXml) { log.push('Sanitize XML gagal: ' + eXml.message); }
+  }
   let nativeOk = null;
   if (mode === 'native' && /ENCRYPT_OK/.test(keluaran)) {
     const native = await pasangNative(ssh, projectPath, key, pkg);
@@ -405,6 +518,20 @@ console.log('NATIVE_OK ' + path.relative(ROOT, target));
   return { ok: /NATIVE_OK/.test(keluaran), log };
 }
 
+/** [DSH-ENCRYPT-XML-v1] Bersihkan host target dari network_security_config.xml.
+ *  Domain HTTP (mis. queen-official.com:2000) biasanya terdaftar di sini untuk
+ *  mengizinkan cleartext. Ganti domain-config target dengan base-config
+ *  cleartextTrafficPermitted=true supaya domain tidak lagi plaintext di APK. */
+function skripSanitizeXml(hosts) {
+  const daftar = [...new Set((hosts || []).map((x) => String(x || '').toLowerCase().trim()).filter(Boolean))];
+  return `const fs=require('fs');const path=require('path');
+const ROOT=process.cwd();const HOSTS=${JSON.stringify(daftar)};
+function walk(dir,out=[]){let items=[];try{items=fs.readdirSync(dir,{withFileTypes:true});}catch(_){return out;}for(const e of items){if(['build','.gradle','.git','node_modules','.dart_tool'].includes(e.name))continue;const f=path.join(dir,e.name);if(e.isDirectory())walk(f,out);else if(e.name.toLowerCase().endsWith('.xml'))out.push(f);}return out;}
+let changed=0;
+for(const file of walk(path.join(ROOT,'android'))){let s=fs.readFileSync(file,'utf8');if(!/network[-_]security[-_]config/i.test(s)&&!/network[-_]security[-_]config/i.test(path.basename(file)))continue;let removed=false;let baru=s.replace(/<domain\\b[^>]*>([^<]+)<\\/domain>/gi,(m,isi)=>{const h=isi.trim().toLowerCase().replace(/^https?:\\/\\//,'').replace(/\\/.*$/,'').replace(/:\\d+$/,'');if(HOSTS.some((x)=>h===x||h.endsWith('.'+x))){removed=true;return '';}return m;});if(!removed)continue;baru=baru.replace(/<domain-config\\b[^>]*>\\s*<\\/domain-config>\\s*/gi,'');if(!/<base-config\\b[^>]*cleartextTrafficPermitted\\s*=\\s*["']true["']/i.test(baru)){if(/<base-config\\b/i.test(baru))baru=baru.replace(/cleartextTrafficPermitted\\s*=\\s*["']false["']/i,'cleartextTrafficPermitted="true"');else baru=baru.replace(/(<network-security-config\\b[^>]*>)/i,'$1\\n    <base-config cleartextTrafficPermitted="true" />');}fs.writeFileSync(file,baru);changed+=1;console.log('XML_CLEAN '+path.relative(ROOT,file));}
+console.log('XML_CLEAN_OK files='+changed);`;
+}
+
 module.exports = {
   encryptDomain,
   decryptDomain,
@@ -415,5 +542,6 @@ module.exports = {
   scanTarget,
   pasangNative,
   terapkanKeProject,
+  skripSanitizeXml,
   _internal: { blokChaCha, streamChaCha }
 };
