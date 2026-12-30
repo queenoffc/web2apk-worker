@@ -593,6 +593,33 @@ function fixPubHttpConflict() {
   log('konflik pub: http ' + conHttp + ' -> ^1.2.2 (cached_network_image butuh http ^1.2.2)');
 }
 
+/** [DSH-CRLF-GRADLEW-v1] ZIP dari Windows bisa membawa gradlew CRLF;
+ *  shebang jadi 'env: sh\r' (exit 127). Normalisasi ke LF sebelum build. */
+function normalizeGradlewCRLF() {
+  if (!fs.existsSync(PROJECT_DIR)) return;
+  const stack = [PROJECT_DIR];
+  let changed = 0;
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { continue; }
+    for (const e of entries) {
+      if (['.git', 'build', 'node_modules', '.gradle'].includes(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (e.name === 'gradlew') {
+        const buf = fs.readFileSync(full);
+        if (buf.includes('\r\n')) {
+          fs.writeFileSync(full, buf.toString('utf8').replace(/\r\n/g, '\n'));
+          changed += 1;
+          log('normalize CRLF gradlew: ' + path.relative(PROJECT_DIR, full));
+        }
+      }
+    }
+  }
+  if (changed) log('gradlew dinormalisasi CRLF -> LF: ' + changed + ' file');
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -624,6 +651,7 @@ function main() {
 
   writeLocalProperties();
   fixPubHttpConflict();
+  normalizeGradlewCRLF();
   restoreGradleWrapperJar();
   fixDesugarVersions();
   fixDesugaringDsl();
