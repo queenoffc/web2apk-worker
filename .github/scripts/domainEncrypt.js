@@ -289,6 +289,7 @@ function daftar(dir,out){for(const e of fs.readdirSync(dir,{withFileTypes:true})
 function imporHelper(file,isi){if(/queen_enc\\.dart/.test(isi))return isi;const rel=path.relative(path.dirname(file),path.join(ROOT,'lib',HELPER)).split(path.sep).join('/');const impor="import '"+ (rel.startsWith('.')?rel:'./'+rel) +"';\\n";const m=/^import [^\\n]+;\\n/m.exec(isi);return m?isi.slice(0,m.index+m[0].length)+impor+isi.slice(m.index+m[0].length):impor+isi;}
 fs.writeFileSync(path.join(ROOT,'lib',HELPER),fs.readFileSync('/tmp/queen_enc_dart.txt','utf8'));
 let diubah=[];let total=0;
+const diubahConst=new Set();
 for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(file,'utf8');const re=/(['"])((?:\\\\.|(?!\\1)[^\\\\\\r\\n])*)\\1/g;const edits=[];const sudahConst=new Set();let m;
  while((m=re.exec(isi))){
   const raw=m[2];const trimmed=raw.trim();
@@ -324,7 +325,7 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
   const __tail=isi.slice(isi.lastIndexOf(';',m.index)+1,m.index).replace(/\\s+$/,'');
   if(/\\bcase$/.test(__tail)||/\\bfromEnvironment\\s*\\($/.test(__tail)||/@[A-Za-z_][\\w.]*\\s*\\([^)]*$/.test(__tail))continue;
   if(/=\\s*$/.test(__tail)){const __lp=__tail.lastIndexOf('(');const __rp=__tail.lastIndexOf(')');if(__lp>__rp)continue;}
-  const cs=isi.lastIndexOf(';',m.index)+1;const before=isi.slice(cs,m.index);const constRe=/\\b(?:static\\s+)?const\\b/g;let mc;let constPos=-1;let constText='';let gagalConst=false;let jumlahConst=0;
+  const cs=isi.lastIndexOf(';',m.index)+1;const before=isi.slice(cs,m.index);const constRe=/\\b(?:static\\s+)?const\\b/g;let mc;let constPos=-1;let constText='';let gagalConst=false;let jumlahConst=0;let namaDeklarasi='';
   while((mc=constRe.exec(before))){
    constPos=cs+mc.index;constText=mc[0];jumlahConst+=1;
    const after=before.slice(mc.index+mc[0].length);const eq=after.indexOf('=');const sp=after.search(/[\\(\\[\\{;]/);
@@ -332,13 +333,15 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
    if(jumlahConst>1||!decl){gagalConst=true;break;}
    const namaMatch=/([A-Za-z_$][\\w$]*)\\s*$/.exec(after.slice(0,eq));
    const namaVar=namaMatch?namaMatch[1]:'';
+   namaDeklarasi=namaVar;
    const polaDefault=new RegExp('[({,]\\\\s*(?:this\\\\.|super\\\\.)[A-Za-z_$][\\\\w$]*\\\\s*=\\\\s*'+namaVar+'\\\\b');
    if(namaVar&&polaDefault.test(isi)){gagalConst=true;break;}
   }
   if(gagalConst)continue;
-﻿  const __urlLike=/^https?:\\/\\//i.test(trimmed)||/^[a-z0-9.-]+\\.[a-z]{2,}(?::\\d+)?$/i.test(trimmed);
+  const __urlLike=/^https?:\\/\\//i.test(trimmed)||/^[a-z0-9.-]+\\.[a-z]{2,}(?::\\d+)?$/i.test(trimmed);
   if(constPos>=0&&!__urlLike)continue;
   if(constPos>=0&&!sudahConst.has(constPos)){
+   if(namaDeklarasi)diubahConst.add(namaDeklarasi);
    sudahConst.add(constPos);
    edits.push({start:constPos,end:constPos+constText.length,text:/\\bstatic\\s+const\\b/.test(constText)?'static final':'final'});
   }
@@ -348,6 +351,34 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
  edits.sort((a,b)=>b.start-a.start);let baru=isi;for(const e of edits){baru=baru.slice(0,e.start)+e.text+baru.slice(e.end);}
  baru=imporHelper(file,baru);fs.writeFileSync(file,baru);diubah.push(path.relative(ROOT,file));
 }
+// [DSH-ENCRYPT-CONST-DEP-v1] Deklarasi const yang nilainya bergantung pada
+// deklarasi yang sudah diubah jadi final harus ikut jadi final (transitif).
+// Contoh: EnvConfig.apiBaseUrl (final) -> ApiConfig.baseUrl -> _kBase.
+let putaranDep=0;
+while(diubahConst.size>0&&putaranDep<8){
+ let baruTambah=false;putaranDep+=1;
+ for(const file of daftar(path.join(ROOT,'lib'),[])){
+  let s=fs.readFileSync(file,'utf8');const reC=/\\b(?:static\\s+)?const\\b/g;let mm;const editsC=[];
+  while((mm=reC.exec(s))){
+   const pos=mm.index;const after=s.slice(pos+mm[0].length);const eq=after.indexOf('=');const sp=after.search(/[\\(\\{\\[;]/);
+   if(eq<=0||(sp>=0&&sp<eq))continue;
+   const beforeEq=after.slice(0,eq);if(!/^[\\sA-Za-z0-9_$<>,?.]+$/.test(beforeEq))continue;
+   const nm=/([A-Za-z_$][\\w$]*)\\s*$/.exec(beforeEq);if(!nm)continue;
+   const semi=after.indexOf(';',eq);if(semi<0)continue;
+   const init=after.slice(eq+1,semi);let pakai=false;
+   for(const nk of diubahConst){const reN=new RegExp('(^|[^A-Za-z0-9_$])'+nk.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&')+'([^A-Za-z0-9_$]|$)');if(reN.test(init)){pakai=true;break;}}
+   if(!pakai)continue;
+   editsC.push({start:pos,end:pos+mm[0].length,text:/\\bstatic\\s+const\\b/.test(mm[0])?'static final':'final',name:nm[1]});
+  }
+  if(editsC.length){
+   editsC.sort((a,b)=>b.start-a.start);for(const e of editsC){s=s.slice(0,e.start)+e.text+s.slice(e.end);}
+   fs.writeFileSync(file,s);
+   for(const e of editsC){if(!diubahConst.has(e.name)){diubahConst.add(e.name);baruTambah=true;}total+=1;}
+  }
+ }
+ if(!baruTambah)break;
+}
+if(putaranDep>0)console.log('ENCRYPT_CONST_DEP putaran='+putaranDep+' nama='+diubahConst.size);
 if(MODE!=='dart'){
  for(const file of daftar(path.join(ROOT,'lib'),[])){let isi=fs.readFileSync(file,'utf8');
   if(!/(void|Future<void>)\\s+main\\s*\\(\\s*\\)/.test(isi)||/QueenEnc\\.init\\(\\)/.test(isi))continue;
