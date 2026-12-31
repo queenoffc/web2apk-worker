@@ -351,7 +351,7 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
  edits.sort((a,b)=>b.start-a.start);let baru=isi;for(const e of edits){baru=baru.slice(0,e.start)+e.text+baru.slice(e.end);}
  baru=imporHelper(file,baru);fs.writeFileSync(file,baru);diubah.push(path.relative(ROOT,file));
 }
-// [DSH-ENCRYPT-CONST-DEP-v2] v2: dependensi lewat interpolasi $NAMA/${NAMA} ikut terdeteksi.
+// [DSH-ENCRYPT-CONST-DEP-v2] v2: dependensi lewat interpolasi string ikut terdeteksi.
 // [DSH-ENCRYPT-CONST-DEP-v1] Deklarasi const yang nilainya bergantung pada
 // deklarasi yang sudah diubah jadi final harus ikut jadi final (transitif).
 // Contoh: EnvConfig.apiBaseUrl (final) -> ApiConfig.baseUrl -> _kBase.
