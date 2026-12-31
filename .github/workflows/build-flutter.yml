@@ -97,6 +97,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/prepare-project.js
 
+      # [DSH-KOTLIN-OKHTTP-v1] Perbaiki source Kotlin deterministik (OkHttp builder/import).
+      - name: Perbaiki source Kotlin (auto-fix)
+        run: node .github/scripts/fix-kotlin.js
+
       # NDK: plugin seperti jni/speech_to_text kadang minta NDK lebih baru
       # daripada yang dipakai project ("configured with Android NDK 27..., but
       # jni requires 28.2.13676358"). Di sini NDK disamakan + ndkVersion di
