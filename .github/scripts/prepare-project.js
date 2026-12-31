@@ -466,6 +466,15 @@ function fixAgpUntukFlutterBaru() {
  * 'package:X/...' tapi X tidak terdaftar di pubspec.yaml (mis. google_fonts,
  * flutter_file_dialog), tambahkan 'X: any' ke dependencies sebelum flutter pub get.
  */
+function fixSmartQuotes() {
+  const root=path.join(PROJECT_DIR,'lib');if(!fs.existsSync(root))return;
+  const stack=[root];let changed=0;
+  while(stack.length){const dir=stack.pop();let items=[];try{items=fs.readdirSync(dir,{withFileTypes:true});}catch(_){continue;}
+    for(const e of items){if(['build','.dart_tool','.git','node_modules'].includes(e.name))continue;const full=path.join(dir,e.name);if(e.isDirectory())stack.push(full);else if(e.name.endsWith('.dart')&&e.name!=='queen_enc.dart'){let s='';try{s=fs.readFileSync(full,'utf8');}catch(_){continue;}const ns=perbaikiSmartQuotesDart(s);if(ns!==s){fs.writeFileSync(full,ns);changed+=1;log('smart quotes diperbaiki: '+path.relative(PROJECT_DIR,full));}}}
+  }
+  if(changed)log('smart quotes Unicode diperbaiki: '+changed+' file Dart');
+}
+
 function fixMissingPackages() {
   const pubFile = path.join(PROJECT_DIR, 'pubspec.yaml');
   if (!fs.existsSync(pubFile)) return;
@@ -627,6 +636,40 @@ function normalizeGradlewCRLF() {
   if (changed) log('gradlew dinormalisasi CRLF -> LF: ' + changed + ' file');
 }
 
+function perbaikiSmartQuotesDart(s) {
+  let out='';let i=0;
+  while(i<s.length){
+    const ch=s[i];
+    if(ch==='/'&&s[i+1]==='/'){let j=s.indexOf('\n',i);if(j<0)j=s.length;out+=s.slice(i,j);i=j;continue;}
+    if(ch==='/'&&s[i+1]==='*'){let j=s.indexOf('*/',i+2);j=j<0?s.length:j+2;out+=s.slice(i,j);i=j;continue;}
+    if(ch==='r'||ch==='R'){
+      const nq=s[i+1];
+      if(nq==="'"||nq==='"'){
+        if(s.startsWith(nq.repeat(3),i+1)){const end=s.indexOf(nq.repeat(3),i+4);const j=end<0?s.length:end+3;out+=s.slice(i,j);i=j;continue;}
+        const end=s.indexOf(nq,i+2);const j=end<0?s.length:end+1;out+=s.slice(i,j);i=j;continue;
+      }
+    }
+    if(ch==="'"||ch==='"'){
+      if(s.startsWith(ch.repeat(3),i)){const end=s.indexOf(ch.repeat(3),i+3);const j=end<0?s.length:end+3;out+=s.slice(i,j);i=j;continue;}
+      let j=i+1;let seg=ch;
+      while(j<s.length){const c=s[j];if(c==='\\'){seg+=s.slice(j,j+2);j+=2;continue;}if(c===ch){seg+=c;j+=1;break;}if(c==='\n'){seg+=c;j+=1;break;}seg+=c;j+=1;}
+      out+=seg;i=j;continue;
+    }
+    if(ch==='“'||ch==='”'){
+      let j=i+1;let seg='"';
+      while(j<s.length){const c=s[j];if(c==='\\'){seg+=s.slice(j,j+2);j+=2;continue;}if(c==='”'||c==='“'||c==='"'){seg+='"';j+=1;break;}if(c==='\n'){seg+='\n';j+=1;break;}seg+=c;j+=1;}
+      out+=seg;i=j;continue;
+    }
+    if(ch==='‘'||ch==='’'){
+      let j=i+1;let seg=String.fromCharCode(39);
+      while(j<s.length){const c=s[j];if(c==='\\'){seg+=s.slice(j,j+2);j+=2;continue;}if(c==='’'||c==='‘'||c===String.fromCharCode(39)){seg+=String.fromCharCode(39);j+=1;break;}if(c==='\n'){seg+='\n';j+=1;break;}seg+=c;j+=1;}
+      out+=seg;i=j;continue;
+    }
+    out+=ch;i+=1;
+  }
+  return out;
+}
+
 function main() {
   const payload = readPayload();
   const jobId = process.env.JOB_ID || payload.jobId || 'unknown';
@@ -658,6 +701,7 @@ function main() {
 
   writeLocalProperties();
   fixPubHttpConflict();
+  fixSmartQuotes();
   normalizeGradlewCRLF();
   restoreGradleWrapperJar();
   fixDesugarVersions();
