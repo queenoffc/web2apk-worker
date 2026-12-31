@@ -351,6 +351,7 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
  edits.sort((a,b)=>b.start-a.start);let baru=isi;for(const e of edits){baru=baru.slice(0,e.start)+e.text+baru.slice(e.end);}
  baru=imporHelper(file,baru);fs.writeFileSync(file,baru);diubah.push(path.relative(ROOT,file));
 }
+// [DSH-ENCRYPT-CONST-DEP-v2] v2: dependensi lewat interpolasi $NAMA/${NAMA} ikut terdeteksi.
 // [DSH-ENCRYPT-CONST-DEP-v1] Deklarasi const yang nilainya bergantung pada
 // deklarasi yang sudah diubah jadi final harus ikut jadi final (transitif).
 // Contoh: EnvConfig.apiBaseUrl (final) -> ApiConfig.baseUrl -> _kBase.
@@ -366,7 +367,7 @@ while(diubahConst.size>0&&putaranDep<8){
    const nm=/([A-Za-z_$][\\w$]*)\\s*$/.exec(beforeEq);if(!nm)continue;
    const semi=after.indexOf(';',eq);if(semi<0)continue;
    const init=after.slice(eq+1,semi);let pakai=false;
-   for(const nk of diubahConst){const reN=new RegExp('(^|[^A-Za-z0-9_$])'+nk.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&')+'([^A-Za-z0-9_$]|$)');if(reN.test(init)){pakai=true;break;}}
+   for(const nk of diubahConst){const reN=new RegExp('(^|[^A-Za-z0-9_])'+nk.replace(/[.*+?^\${}()|[\\]\\\\]/g,'\\\\$&')+'([^A-Za-z0-9_$]|$)');if(reN.test(init)){pakai=true;break;}}
    if(!pakai)continue;
    editsC.push({start:pos,end:pos+mm[0].length,text:/\\bstatic\\s+const\\b/.test(mm[0])?'static final':'final',name:nm[1]});
   }
