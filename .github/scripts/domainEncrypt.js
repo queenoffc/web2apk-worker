@@ -257,6 +257,22 @@ for(const raw of literals){if(raw.includes('\\\\'))continue;const t=raw.trim();i
 
 // 4) String literal yang memuat hostname (termasuk tanpa scheme / dengan $)
 for(const raw of literals){if(raw.includes('\\\\'))continue;const low=raw.toLowerCase();for(const h of hosts){if(!low.includes(h))continue;const t=raw.trim();if(!raw.includes('$')&&/^https?:\\/\\/[^\\s]+$/i.test(t))add(t);else add(h);}}
+// 5) [DSH-ENCRYPT-KEYWORD-v1] Keyword sensitif: API path + pesan yang memuat
+//    kata sensitif, plus daftar manual queen_keywords.txt di root project.
+const SENS=/password|passwd|token|secret|apikey|api_key|admin|verify|reset|credential|otp|licen[cs]e/i;
+function kataSensitif(t){
+  if(!t||t.length<8||t.length>300)return false;
+  if(/^(?:dart:|package:)/i.test(t))return false;
+  if(/^(?:dev\\.flutter|flutter\\.|packages\\.)/i.test(t))return false;
+  if(/^[a-z0-9_]+(?:\\.[a-z0-9_]+)+$/i.test(t))return false;
+  if(/^\\/api\\//i.test(t))return true;
+  return SENS.test(t);
+}
+for(const raw of literals){if(raw.includes('\\\\'))continue;let t=raw.trim();if(raw.includes('$'))t=t.split('$')[0].trim();if(!kataSensitif(t))continue;add(t);}
+try{const kf=path.join(ROOT,'queen_keywords.txt');if(fs.existsSync(kf)){for(const line of fs.readFileSync(kf,'utf8').split(/\\r?\\n/)){const t=line.trim();if(t&&!t.startsWith('#')&&t.length>=4&&t.length<=2000&&!t.includes('\\\\'))add(t);}}}catch(_){}
+// 5b) API path di dalam string ber-interpolasi (base + /api/x?y=...)
+const reApi=/\\/api\\/[A-Za-z0-9_.\\-\\/]+(?:\\?[A-Za-z0-9_=&%.\\-]*)?/g;
+for(const raw of literals){if(raw.includes('\\\\'))continue;let ma;reApi.lastIndex=0;while((ma=reApi.exec(raw))){const t=ma[0].replace(/[.,;:]+$/,'');if(t.length>=6)add(t);}}
 console.log('SCAN_JSON='+Buffer.from(JSON.stringify(tokens),'utf8').toString('base64'));
 `;
 }
@@ -281,9 +297,17 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
   let teksLiteral=null;let replaceWhole=false;
   if(!raw.includes('$')&&Object.prototype.hasOwnProperty.call(MAP,trimmed)){teksLiteral='QueenEnc.teks('+MAP[trimmed]+')';replaceWhole=true;}
   else {
-   let isiBaru=raw;let ada=false;
+   let isiBaru='';let ada=false;
    const keys=Object.keys(MAP).filter((k)=>k&&raw.includes(k)).sort((a,b)=>b.length-a.length);
-   for(const k of keys){if(!isiBaru.includes(k))continue;isiBaru=isiBaru.split(k).join('\${QueenEnc.teks('+MAP[k]+')}');ada=true;}
+   const gantiPlain=(seg)=>{let out=seg;for(const k of keys){if(!out.includes(k))continue;out=out.split(k).join('\${QueenEnc.teks('+MAP[k]+')}');ada=true;}return out;};
+   let rp=0;
+   while(rp<raw.length){
+    const dd=raw.indexOf('$',rp);
+    if(dd<0){isiBaru+=gantiPlain(raw.slice(rp));break;}
+    isiBaru+=gantiPlain(raw.slice(rp,dd));
+    if(raw[dd+1]==='{'){let jj=dd+2,dep=1;while(jj<raw.length&&dep>0){if(raw[jj]==='{')dep+=1;else if(raw[jj]==='}')dep-=1;jj+=1;}isiBaru+=raw.slice(dd,jj);rp=jj;}
+    else {let jj=dd+1;while(jj<raw.length&&/[A-Za-z0-9_]/.test(raw[jj]))jj+=1;isiBaru+=raw.slice(dd,jj);rp=jj;}
+   }
    if(ada)teksLiteral=m[1]+isiBaru+m[1];
   }
   if(teksLiteral===null)continue;
@@ -295,6 +319,11 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
     if(beforeAdj)teksLiteral='+ '+teksLiteral;
     if(afterAdj)teksLiteral=teksLiteral+' +';
   }
+  const __lineStart=isi.lastIndexOf('\\n',m.index)+1;const __lineHead=isi.slice(__lineStart,m.index);
+  if(/^\\s*(?:import|export|part|library)\\b/.test(__lineHead))continue;
+  const __tail=isi.slice(isi.lastIndexOf(';',m.index)+1,m.index).replace(/\\s+$/,'');
+  if(/\\bcase$/.test(__tail)||/\\bfromEnvironment\\s*\\($/.test(__tail)||/@[A-Za-z_][\\w.]*\\s*\\([^)]*$/.test(__tail))continue;
+  if(/=\\s*$/.test(__tail)){const __lp=__tail.lastIndexOf('(');const __rp=__tail.lastIndexOf(')');if(__lp>__rp)continue;}
   const cs=isi.lastIndexOf(';',m.index)+1;const before=isi.slice(cs,m.index);const constRe=/\\b(?:static\\s+)?const\\b/g;let mc;let constPos=-1;let constText='';let gagalConst=false;let jumlahConst=0;
   while((mc=constRe.exec(before))){
    constPos=cs+mc.index;constText=mc[0];jumlahConst+=1;
@@ -307,6 +336,8 @@ for(const file of daftar(path.join(ROOT,'lib'),[])){const isi=fs.readFileSync(fi
    if(namaVar&&polaDefault.test(isi)){gagalConst=true;break;}
   }
   if(gagalConst)continue;
+﻿  const __urlLike=/^https?:\\/\\//i.test(trimmed)||/^[a-z0-9.-]+\\.[a-z]{2,}(?::\\d+)?$/i.test(trimmed);
+  if(constPos>=0&&!__urlLike)continue;
   if(constPos>=0&&!sudahConst.has(constPos)){
    sudahConst.add(constPos);
    edits.push({start:constPos,end:constPos+constText.length,text:/\\bstatic\\s+const\\b/.test(constText)?'static final':'final'});
