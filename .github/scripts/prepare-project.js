@@ -470,6 +470,10 @@ function fixMissingPackages() {
   const pubFile = path.join(PROJECT_DIR, 'pubspec.yaml');
   if (!fs.existsSync(pubFile)) return;
   let isi = fs.readFileSync(pubFile, 'utf8');
+  // [DSH-GH-MISSING-PKG-v2] *_example bukan package pub.dev; entry ini bisa
+  // muncul dari scan folder example/ atau pubspec sisa. Hapus yang 'any'.
+  const isiBersih = isi.replace(/^[ \t]*[a-z0-9_]+_example[ \t]*:[ \t]*any[ \t]*(?:#.*)?\r?\n/gm, '');
+  if (isiBersih !== isi) { isi = isiBersih; fs.writeFileSync(pubFile, isi); log('hapus dependency *_example: any dari pubspec'); }
   const namaSendiri = (/^name:\s*([^\s#]+)/m.exec(isi) || [])[1] || '';
   const skip = new Set(['flutter', 'flutter_test', 'flutter_localizations', 'flutter_driver', 'integration_test', 'sky_engine', 'flutter_web_plugins', 'flutter_plugin_android_lifecycle', namaSendiri]);
   const dipakai = new Set();
@@ -488,13 +492,16 @@ function fixMissingPackages() {
       }
     }
   };
-  jalan(PROJECT_DIR);
+  // [DSH-GH-MISSING-PKG-v2] Hanya lib/ aplikasi; jangan scan example/ atau test/
+  // yang bisa memunculkan package:*_example lalu ditambahkan ke pubspec.
+  const dirLib = path.join(PROJECT_DIR, 'lib');
+  if (fs.existsSync(dirLib)) jalan(dirLib);
   const ditulis = new Set();
   for (const m of isi.matchAll(/^[ \t]+([a-zA-Z0-9_]+)\s*:/gm)) ditulis.add(m[1]);
   // package yang dirujuk di pubspec (path/git/name di root) juga dianggap ada
   const ditulisRoot = new Set();
   for (const m of isi.matchAll(/^([a-zA-Z0-9_]+)\s*:/gm)) ditulisRoot.add(m[1]);
-  const hilang = [...dipakai].filter((n) => /^[a-z0-9_]+$/.test(n) && !skip.has(n) && !ditulis.has(n) && !ditulisRoot.has(n));
+  const hilang = [...dipakai].filter((n) => /^[a-z0-9_]+$/.test(n) && !skip.has(n) && !ditulis.has(n) && !ditulisRoot.has(n) && !n.endsWith('_example'));
   if (hilang.length === 0) return;
   const mDep = /^dependencies:\s*$/m.exec(isi);
   if (!mDep) return;
