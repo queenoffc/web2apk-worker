@@ -157,7 +157,7 @@ function applyIcon(iconPath) {
   let jumlah = 0;
 
   for (const spec of ICON_SPECS) {
-    const dir = path.join(PROJECT_DIR, 'app', 'src', 'main', 'res', spec.dir);
+    const dir = path.join(resBaseDir(), spec.dir); // [DSH-LAUNCHER-ICON-v1]
     fs.mkdirSync(dir, { recursive: true });
     const launcher = path.join(dir, 'ic_launcher.png');
 
@@ -192,6 +192,38 @@ function applyIcon(iconPath) {
 
   log(`icon kustom dipasang ke ${jumlah}/${ICON_SPECS.length} folder mipmap (${pakaiConvert ? 'resize ImageMagick' : 'salin apa adanya'})`);
   return jumlah;
+}
+
+
+/** [DSH-LAUNCHER-ICON-v1] Folder res: Flutter ZIP = android/app/..., template native = app/... */
+function resBaseDir() {
+  const flutterRes = path.join(PROJECT_DIR, 'android', 'app', 'src', 'main', 'res');
+  if (fs.existsSync(path.join(PROJECT_DIR, 'pubspec.yaml')) || fs.existsSync(flutterRes)) return flutterRes;
+  return path.join(PROJECT_DIR, 'app', 'src', 'main', 'res');
+}
+
+/**
+ * [DSH-LAUNCHER-ICON-v1] Banyak user cuma mengganti ikon di assets (sesuai
+ * flutter_launcher_icons di pubspec) tanpa menjalankan generatornya, jadi
+ * ic_launcher di mipmap masih bawaan base. Kalau pubspec menyebut
+ * flutter_launcher_icons + image_path dan file-nya ada, buat ulang ikon
+ * mipmap dari file itu. Icon kustom dari bot tetap menang (dipanggil sesudah).
+ */
+function applyLauncherIconFromAssets() {
+  const pubspecPath = path.join(PROJECT_DIR, 'pubspec.yaml');
+  if (!fs.existsSync(pubspecPath)) return 0;
+  const pubspec = fs.readFileSync(pubspecPath, 'utf8');
+  if (!/flutter_launcher_icons\s*:/.test(pubspec)) return 0;
+  const m = pubspec.match(/image_path(?:_android)?\s*:\s*['"]?([^'"\n#]+)['"]?/);
+  if (!m) return 0;
+  const iconRel = m[1].trim();
+  const iconPath = path.join(PROJECT_DIR, iconRel);
+  if (!fs.existsSync(iconPath) || fs.statSync(iconPath).size === 0) {
+    log('flutter_launcher_icons: file ikon ' + iconRel + ' tidak ada, ikon mipmap tidak diubah');
+    return 0;
+  }
+  log('flutter_launcher_icons: membuat ulang ikon mipmap dari ' + iconRel);
+  return applyIcon(iconPath);
 }
 
 /** Unduh icon kustom dari release asset (pola sama seperti ZIP project). */
@@ -689,6 +721,7 @@ function main() {
    * URL-nya di payload.iconAssetUrl. Di sini icon itu dipasang ke SEMUA folder
    * mipmap (48/72/96/144/192 px) -- perilaku yang sama dengan worker VPS.
    */
+  try { applyLauncherIconFromAssets(); } catch (e) { log('ikon dari assets gagal (build tetap jalan): ' + e.message); }
   if (payload.iconAssetUrl) {
     try {
       applyIcon(downloadIcon(payload.iconAssetUrl));
